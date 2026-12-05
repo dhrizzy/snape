@@ -1,7 +1,7 @@
-# MPU v1 architecture spec (ZCU102 edition), draft 0.2
+# Snape: MPU v1 architecture spec (ZCU102 edition), draft 0.2
 
 Status: draft for review. 0.2 records the Phase 2 decisions made while writing the bit-exact reference
-(`compiler/mpu/`); the reference is the executable form of this document. Items marked **[OPEN]** are decided in Phase 2/3. Numbers marked *(verify)* come from memory of
+(`compiler/potionmaster/`); the reference is the executable form of this document. Items marked **[OPEN]** are decided in Phase 2/3. Numbers marked *(verify)* come from memory of
 vendor docs and must be checked against UG1182/UG1085 before RTL depends on them.
 
 ## 1. Purpose and scope
@@ -106,7 +106,7 @@ scores, small tables. VPU and MAC outputs read/write it. Two read ports + one wr
 
 ## 6. Instruction set (v0.1)
 
-128-bit fixed format, little-endian in DDR (v0.2, defined in `compiler/mpu/isa.py`):
+128-bit fixed format, little-endian in DDR (v0.2, defined in `compiler/potionmaster/isa.py`):
 
 | Bits | 127:120 | 119:112 | 111:96 | 95:64 | 63:46 | 45:28 | 27:10 | 9:6 | 5:2 | 1:0 |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -183,10 +183,10 @@ the base registers**, no bitstream reload.
 128 MAC/cycle × 250 MHz consumes 16 GB/s of W4 weights: just enough to saturate PS DDR. Compute is deliberately small.
 
 ## 11. Verification
-1. `compiler/mpu/ref.py`: bit-exact integer/F32 reference of every op above (Phase 2), checked against HF transformers
+1. `compiler/potionmaster/ref.py`: bit-exact integer/F32 reference of every op above (Phase 2), checked against HF transformers
    (≥95% top-1 agreement on greedy decode) and against `sim/mpu_emu.py` semantics.
    Status (v0.2): all ops except STDOT/STUPD; a tiny random Llama (GQA, padding, odd vocab) compiled by
-   `compiler/mpu/llama.py` matches a float64 model at cosine ≥ 0.9999 per position, and the on-device greedy loop
+   `compiler/potionmaster/llama.py` matches a float64 model at cosine ≥ 0.9999 per position, and the on-device greedy loop
    reproduces argmax decoding. HF comparison on a real checkpoint is next.
 2. cocotb unit tests per RTL block, driven by vectors from the reference; exact match required.
 3. Full-layer and full-model tests in Verilator/Icarus with the compiled image of a tiny random model.

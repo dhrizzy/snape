@@ -1,4 +1,4 @@
-"""Compare the MPU reference machine with Hugging Face transformers on a real checkpoint.
+"""Compare the Snape reference machine with Hugging Face transformers on a real checkpoint.
 
     python compiler/hf_check.py HuggingFaceTB/SmolLM2-135M --gen 32
 
@@ -17,9 +17,10 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 sys.path.insert(0, str(Path(__file__).parent))
-from mpu.formats import F32, W4, W8, W16, fake_quant          # noqa: E402
-from mpu.models import compile_model, quantised_formats       # noqa: E402
-from mpu.ref import Machine                                   # noqa: E402
+from potionmaster.formats import W4, W8, W16                       # noqa: E402
+from potionmaster.hbprince import fake_quant, quantised_formats     # noqa: E402
+from potionmaster.models import compile_model                      # noqa: E402
+from potionmaster.ref import Machine                               # noqa: E402
 
 FMTS = {'w4': W4, 'w8': W8, 'w16': W16}
 

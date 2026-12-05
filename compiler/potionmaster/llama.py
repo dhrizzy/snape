@@ -6,7 +6,8 @@ fully unrolled over layers and heads. Not yet: rope_scaling, qk-norm (Qwen3), sl
 import numpy as np
 
 from .build import Builder, R_POS, R_TOK, R_W, R_KV
-from .formats import F32, QK, W4, W8, FP32, row_bytes, kv_stride, pack_rows
+from .formats import F32, QK, W4, W8, FP32, row_bytes, kv_stride
+from .hbprince import pack_rows
 from .isa import Op, ACC, ARGMAX
 
 C_NEG1, C_EPS, C_INV_H, C_ATT, C_PERM = range(5)    # constant-table slots; RoPE gather indices start at C_PERM

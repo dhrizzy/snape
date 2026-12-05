@@ -2,11 +2,11 @@
 import numpy as np
 import pytest
 
-from mpu.build import Builder
-from mpu.formats import (F32, W4, W8, W16, FP32, quant_a8, quant_w, pack_rows, unpack_rows, fake_quant,
-                         round_half_away)
-from mpu.isa import Op, Instr, LAYOUT, ARGMAX, ACC, encode, decode
-from mpu.ref import Machine, lane_reduce
+from potionmaster.build import Builder
+from potionmaster.formats import F32, W4, W8, W16, FP32, quant_a8, unpack_rows, round_half_away
+from potionmaster.hbprince import quant_w, pack_rows, fake_quant
+from potionmaster.isa import Op, Instr, LAYOUT, ARGMAX, ACC, encode, decode
+from potionmaster.ref import Machine, lane_reduce
 
 rng = np.random.default_rng(1)
 

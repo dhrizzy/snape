@@ -3,7 +3,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .formats import QK, FP32, pad_to, pack_rows, pack_matrix
+from .formats import QK, FP32, pad_to
+from .hbprince import pack_rows, pack_matrix
 from .isa import Op, Instr, encode
 from .ref import SP_WORDS
 

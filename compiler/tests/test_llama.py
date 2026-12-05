@@ -5,9 +5,10 @@ FP32 rounding: logits must agree closely and greedy tokens must match wherever t
 """
 import numpy as np
 
-from mpu.formats import F32, W4, W8, fake_quant
-from mpu.llama import compile_llama, dims, rope_table
-from mpu.ref import Machine
+from potionmaster.formats import F32, W4, W8
+from potionmaster.hbprince import fake_quant
+from potionmaster.llama import compile_llama, dims, rope_table
+from potionmaster.ref import Machine
 
 CFG = dict(hidden_size=320, num_hidden_layers=2, num_attention_heads=5, num_key_value_heads=1, head_dim=64,
            intermediate_size=864, vocab_size=1003, rms_norm_eps=1e-5, rope_theta=10000.0)
