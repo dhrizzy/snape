@@ -18,15 +18,15 @@ memory; nothing in the hardware is model-specific.
 | Family | Example | Special parts | Tiny-model test | Real checkpoint vs HF (same weights) |
 |---|---|---|---|---|
 | Llama | SmolLM2-135M | GQA, RoPE, SwiGLU | ✅ | W8 91%, W4 94% top-1 |
-| Qwen3 | Qwen3-0.6B | per-head q/k norm | ✅ | W8 89%, W4 94% top-1 |
-| Gemma 3 | Gemma-3-1B | sliding window (ring KV), sandwich norms, GELU | ✅ | running |
-| Granite MoE | Granite-3.1-1B-A400M | 32 experts, top-8, on-chip routing | ✅ | running |
-| Granite 4.0-H | Granite-4.0-H-1B | Mamba-2 + NoPE attention hybrid | ✅ | queued |
+| Qwen3 | Qwen3-0.6B | per-head q/k norm | ✅ | W8 89%, W4 94% top-1 (before KV smoothing) |
+| Gemma 3 | Gemma-3-1B | sliding window (ring KV), sandwich norms, GELU | ✅ | **W8 100%**, identical text |
+| Granite MoE | Granite-3.1-1B-A400M | 32 experts, top-8, on-chip routing | ✅ | **W8 100%**, identical text |
+| Granite 4.0-H | Granite-4.0-H-1B | Mamba-2 + NoPE attention hybrid | ✅ | **W8 100%**, identical text |
 
 Position 0 (no attention history) matches HF to cosine 0.999999 with BF16 weights; the remaining gap is 8-bit
 activation/KV precision on small models (see `context.md`).
 
-Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: Phase 2 (bit-exact reference + compiler).
+Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0**: Phase 2 complete (bit-exact reference + compiler, 5 model families on real checkpoints).
 
 | Folder | Contents |
 |---|---|

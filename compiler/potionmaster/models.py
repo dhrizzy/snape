@@ -2,7 +2,7 @@
 from .decoder import compile_decoder
 
 # One decoder compiler; the config switches the per-family features (see decoder.py).
-COMPILERS = {t: compile_decoder for t in ('llama', 'qwen3', 'gemma3_text', 'granitemoe')}
+COMPILERS = {t: compile_decoder for t in ('llama', 'qwen3', 'gemma3_text', 'granitemoe', 'granitemoehybrid')}
 
 
 def compile_model(cfg, W, ctx, **kw):
