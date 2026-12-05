@@ -71,4 +71,4 @@ class Builder:
         self.emit(Op.HALT)
         prog = self.place(b''.join(encode(i) for i in self.prog))
         return Image([(W_BASE, bytes(self.blob)), (KV_BASE, bytes(kv_bytes))], W_BASE + prog,
-                     {R_W: W_BASE, R_KV: KV_BASE}, meta or {})
+                     {R_W: W_BASE, R_KV: KV_BASE}, dict(meta or {}, n_instr=len(self.prog)))
