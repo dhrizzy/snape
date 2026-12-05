@@ -73,6 +73,47 @@ def pack_matrix(fmt, w):
     return out.reshape(-1)
 
 
+def smooth_kv(W, d, gemma=False):
+    """KV conditioning, folded into the weights so it costs nothing at runtime.
+
+    KV8 keeps one scale per 32 values, so a few large K/V channels wipe out the precision of their whole block
+    (Qwen3: cosine 0.98 vs 0.9996 with KV16). Divide each K channel by s and multiply the matching Q channel by s:
+    q.k is unchanged. RoPE rotates channel i with i + hd/2, so s is made equal on those pairs and commutes with
+    the rotation; the trick stays exact. With q/k-norm (Qwen3, Gemma 3) the K magnitude comes from the k_norm
+    weight, so the F32 norm weights are rescaled; otherwise q_proj/k_proj rows are (GGML block scales absorb
+    whole-row scaling, so 4-bit weights are unaffected).
+    Returns a new weight dict that is mathematically the same model."""
+    W = dict(W)
+    hd, nH, nKV, half = d['hd'], d['nH'], d['nKV'], d['hd'] // 2
+    g = nH // nKV
+    pair = lambda m: np.tile(np.maximum(m[..., :half], m[..., half:]), 2)   # equal scale on each RoPE pair
+    norm1 = lambda s: np.maximum(s / s.mean(axis=-1, keepdims=True), 1e-3)
+    eff = (lambda w: w + 1) if gemma else (lambda w: w)          # Gemma norms scale by (1 + w)
+    uneff = (lambda e: e - 1) if gemma else (lambda e: e)
+    for l, t in enumerate(d['types']):
+        p = f'model.layers.{l}.self_attn.'
+        if p + 'k_proj.weight' not in W:
+            continue
+        if p + 'k_norm.weight' in W:
+            s = norm1(pair(np.abs(eff(W[p + 'k_norm.weight'].astype(np.float64)))))
+            W[p + 'k_norm.weight'] = uneff(eff(W[p + 'k_norm.weight'].astype(np.float64)) / s).astype(F32)
+            W[p + 'q_norm.weight'] = uneff(eff(W[p + 'q_norm.weight'].astype(np.float64)) * s).astype(F32)
+        else:
+            wk = W[p + 'k_proj.weight'].astype(np.float64).reshape(nKV, hd, -1)
+            s = norm1(pair(np.linalg.norm(wk, axis=2)))                             # [nKV, hd]
+            W[p + 'k_proj.weight'] = (wk / s[..., None]).reshape(nKV * hd, -1).astype(F32)
+            wq = W[p + 'q_proj.weight'].astype(np.float64).reshape(nH, hd, -1)
+            W[p + 'q_proj.weight'] = (wq * np.repeat(s, g, 0)[..., None]).reshape(nH * hd, -1).astype(F32)
+        # V: store V / s_v (v_proj rows, exact under GGML block scales) and undo it on the attention output with
+        # one VPU multiply per layer (table returned below). Folding s_v into o_proj instead would scale columns,
+        # mixing scales inside each 32-weight block and breaking 4-bit weights (tiny-model cosine 0.9999 -> 0.995).
+        wv = W[p + 'v_proj.weight'].astype(np.float64).reshape(nKV, hd, -1)
+        sv = norm1(np.linalg.norm(wv, axis=2))                                      # no RoPE on V: no pairing
+        W[p + 'v_proj.weight'] = (wv / sv[..., None]).reshape(nKV * hd, -1).astype(F32)
+        W[p + 'snape.v_unscale'] = np.repeat(sv, g, 0).reshape(-1).astype(F32)     # [nH * hd]
+    return W
+
+
 def quantised_formats(W, wfmt):
     """{weight name: format} for every matrix Snape quantises. Embeddings and SSM input projections are W8,
     MoE routers BF16 (4-bit routers break expert choice), other projections and experts (3-D) wfmt.

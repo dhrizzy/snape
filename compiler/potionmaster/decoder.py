@@ -15,7 +15,7 @@ import numpy as np
 
 from .build import Builder, R_POS, R_TOK, R_W, R_KV
 from .formats import F32, QK, W4, W8, W16, FP32, row_bytes, kv_stride
-from .hbprince import pack_rows
+from .hbprince import pack_rows, smooth_kv
 from .isa import Op, ACC, ARGMAX
 
 # constant-table slots; RoPE gather indices start at C_PERM
@@ -74,8 +74,10 @@ def rope_table(hd, theta, ctx):
     return np.concatenate([np.cos(ang), sin], axis=1).astype(F32)
 
 
-def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
+def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
     d = dims(cfg)
+    if kv_smooth:   # exact reparameterisation that conditions K/V for KV8 (hbprince.smooth_kv)
+        W = smooth_kv(W, d, gemma=d['gemma'])
     H, L, nH, nKV, hd, F, V, win = (d[k] for k in ('H', 'L', 'nH', 'nKV', 'hd', 'F', 'V', 'win'))
     assert H % QK == 0 and F % QK == 0 and hd % QK == 0 and nH % nKV == 0
     assert d['act'] in ('silu', 'gelu_pytorch_tanh'), d['act']
@@ -104,9 +106,15 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
         p = f'model.layers.{l}.'
         lay.append({k: (b.table(nw(W[p + n + '.weight'])) if 'norm' in n else b.matrix(wfmt, W[p + n + '.weight']))
                     for k, n in names.items() if p + n + '.weight' in W})
+        if p + 'self_attn.snape.v_unscale' in W:   # KV smoothing: per-channel scale that undoes V / s_v
+            lay[-1]['vs'] = b.table(W[p + 'self_attn.snape.v_unscale'])
         moe = p + 'block_sparse_moe.'
-        if moe + 'router.layer.weight' in W:   # Granite MoE: input_linear = [gate | up] per expert
-            gu, dn = W[moe + 'input_linear.weight'], W[moe + 'output_linear.weight']
+        # Granite MoE, checkpoint names or transformers >= 5 in-memory names; gate_up = [gate | up] per expert
+        rk = next((moe + k for k in ('router.layer.weight', 'router.weight') if moe + k in W), None)
+        if rk:
+            new = moe + 'experts.gate_up_proj' in W
+            gu = W[moe + ('experts.gate_up_proj' if new else 'input_linear.weight')]
+            dn = W[moe + ('experts.down_proj' if new else 'output_linear.weight')]
             Fe = dn.shape[2]
             ex = []
             for e in range(d['E']):   # expert e = [gate | up | down]; same size for all -> uniform stride
@@ -114,7 +122,7 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
             stride = ex[1][0] - ex[0][0] if len(ex) > 1 else 0
             assert all(e[0] - ex[0][0] == i * stride and e[1] - e[0] == ex[0][1] - ex[0][0] and
                        e[2] - e[0] == ex[0][2] - ex[0][0] for i, e in enumerate(ex)), 'experts must be uniform'
-            lay[-1].update(router=b.matrix(W16, W[moe + 'router.layer.weight']),   # routers stay BF16 (spec 3)
+            lay[-1].update(router=b.matrix(W16, W[rk]),   # routers stay BF16 (spec 3)
                            experts=ex[0], Fe=Fe, stride=stride)
         sm = p + 'shared_mlp.'
         if sm + 'input_linear.weight' in W:   # Granite 4.0-H shared MLP: input_linear = [gate | up]
@@ -145,7 +153,7 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
     C = b.alloc(len(consts))
     X, XN, NW, AO = b.alloc(H), b.alloc(H), b.alloc(max(H, hd, din if mh else 0)), b.alloc(H)
     Q, K, Vv, ATT = b.alloc(nH * hd), b.alloc(nKV * hd), b.alloc(nKV * hd), b.alloc(nH * hd)
-    S, T = b.alloc(ctx), b.alloc(max(F, ctx, H, (conv + din) if mh else 0))
+    S, T = b.alloc(ctx), b.alloc(max(F, ctx, H, nH * hd, (conv + din) if mh else 0))
     if mh:   # Mamba scratch: in_proj output [z | xBC | dt], conv window, per-head vectors, output
         IP, CS, CW, XC = b.alloc(din + conv + mh), b.alloc((dconv - 1) * conv), b.alloc(conv), b.alloc(conv)
         DT, DA, AT, UU, Y = b.alloc(mh), b.alloc(mh), b.alloc(mh), b.alloc(mhd), b.alloc(din)
@@ -241,6 +249,7 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
     if d['emb_mult'] != 1:
         b.v(Op.VSCALE, X, X, C + C_EMB, n=H)
     if d['E']:
+        assert 'stride' in lay[0], 'config has experts but no MoE weights were recognised'
         b.li(R_ESTRIDE, lay[0]['stride'])
     b.li(6, rope_rb); b.emit(Op.MUL, ra=7, rb=R_POS, c=6); b.emit(Op.ADD, ra=7, rb=7, c=R_W)
     for t, off in o_rope.items():
@@ -252,6 +261,9 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
         b.emit(Op.ADDI, ra=R_NWIN, rb=R_POS, imm=1); b.emit(Op.MINI, ra=R_NWIN, rb=R_NWIN, imm=win)
     def attention(l, w):   # attention, o_proj, residual add, pre-MLP norm into XN
         heads(l, w)
+        if 'vs' in w:   # undo the V smoothing: ATT *= s_v (one VPU op per layer)
+            b.loadrow(FP32, T, w['vs'], nH * hd)
+            b.v(Op.VMUL, ATT, ATT, T, n=nH * hd)
         if 'pf' in w:   # Gemma sandwich: norm the attention output, add, then a separate pre-FFN norm
             b.gemv(wfmt, AO, ATT, w['o'], H, nH * hd)
             rmsnorm(AO, AO, w['pa'])
