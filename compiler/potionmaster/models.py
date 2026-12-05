@@ -1,7 +1,8 @@
 """Model-family dispatch: HF config -> compiler, and which format each weight gets."""
-from .llama import compile_llama
+from .decoder import compile_decoder
 
-COMPILERS = {'llama': compile_llama}
+# One decoder compiler; the config switches the per-family features (see decoder.py).
+COMPILERS = {t: compile_decoder for t in ('llama', 'qwen3', 'gemma3_text', 'granitemoe')}
 
 
 def compile_model(cfg, W, ctx, **kw):

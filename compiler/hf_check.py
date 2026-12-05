@@ -54,8 +54,9 @@ def main():
     # Setting a fresh Parameter per module also unties a tied LM head (W8 embedding, wfmt head, as on the MPU).
     for name, f in quantised_formats(W, FMTS[a.fmt]).items():
         src = W.get(name, W['model.embed_tokens.weight'])
-        mod = model.get_submodule(name.rsplit('.', 1)[0])
-        mod.weight = torch.nn.Parameter(torch.from_numpy(fake_quant(f, src)), requires_grad=False)
+        path, attr = name.rsplit('.', 1)
+        fq = fake_quant(f, src.reshape(-1, src.shape[-1])).reshape(src.shape)   # 3-D experts: per row as well
+        setattr(model.get_submodule(path), attr, torch.nn.Parameter(torch.from_numpy(fq), requires_grad=False))
     want_q = hf_next(model, seq)
 
     t0 = time.time()

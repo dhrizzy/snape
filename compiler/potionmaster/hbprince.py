@@ -74,8 +74,8 @@ def pack_matrix(fmt, w):
 
 
 def quantised_formats(W, wfmt):
-    """{weight name: format} for every matrix Snape quantises. Embeddings are W8 (one row per token);
-    an untied model's lm_head and all projections use wfmt; norms stay F32."""
-    out = {k: (W8 if 'embed' in k else wfmt) for k, v in W.items() if v.ndim == 2}
+    """{weight name: format} for every matrix Snape quantises. Embeddings are W8 (one row per token), MoE routers
+    BF16 (4-bit routers break expert choice), projections and experts (3-D) wfmt; norms stay F32."""
+    out = {k: (W8 if 'embed' in k else W16 if 'router' in k else wfmt) for k, v in W.items() if v.ndim in (2, 3)}
     out.setdefault('lm_head.weight', wfmt)      # tied models: the LM head copy still gets wfmt
     return out
