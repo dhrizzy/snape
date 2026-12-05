@@ -11,4 +11,4 @@ Everything Vivado needs lives here; shared RTL stays in `../rtl` and is referenc
 | `ip/` | Generated IP configurations (`.xci`) kept under version control |
 | `build/` | Generated Vivado project, runs, bitstreams, reports (**gitignored**) |
 
-Vivado 2026.2 on the build PC: `[local path]`. Builds run in batch mode from `scripts/`.
+Vivado runs on a workstation (not this PC): 2026.1 at `[local path]` (part xczu9eg-ffvb1156-2-e and ZCU102 board files 3.3/3.4 present). Builds run in batch mode from `scripts/`.
