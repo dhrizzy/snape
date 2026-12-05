@@ -22,7 +22,7 @@ def quant_w(fmt, w):
 
 
 def to_bf16(w):
-    u = np.asarray(w, F32).view(np.uint32).astype(np.uint64)
+    u = np.ascontiguousarray(w, F32).view(np.uint32).astype(np.uint64)
     return ((u + 0x7FFF + ((u >> 16) & 1)) >> 16).astype('<u2')   # round to nearest even
 
 
@@ -42,7 +42,7 @@ def fake_quant(fmt, w):
 
 def pack_rows(fmt, w):
     """Row-major DDR image, each row padded (spec 4.2). Used for embeddings and F32 tables. -> uint8 [rows, row_bytes]"""
-    w = np.atleast_2d(np.asarray(w, F32))
+    w = np.ascontiguousarray(np.atleast_2d(np.asarray(w, F32)))   # transposed inputs would break .view()
     rows, cols = w.shape
     if fmt in (W4, W8):
         cp = pad_to(cols, SB)
@@ -74,8 +74,10 @@ def pack_matrix(fmt, w):
 
 
 def quantised_formats(W, wfmt):
-    """{weight name: format} for every matrix Snape quantises. Embeddings are W8 (one row per token), MoE routers
-    BF16 (4-bit routers break expert choice), projections and experts (3-D) wfmt; norms stay F32."""
-    out = {k: (W8 if 'embed' in k else W16 if 'router' in k else wfmt) for k, v in W.items() if v.ndim in (2, 3)}
+    """{weight name: format} for every matrix Snape quantises. Embeddings and SSM input projections are W8,
+    MoE routers BF16 (4-bit routers break expert choice), other projections and experts (3-D) wfmt.
+    Norms, SSM scalars and depthwise conv weights stay F32."""
+    pick = lambda k: W8 if 'embed' in k or 'in_proj' in k else W16 if 'router' in k else wfmt
+    out = {k: pick(k) for k, v in W.items() if v.ndim in (2, 3) and 'conv1d' not in k}
     out.setdefault('lm_head.weight', wfmt)      # tied models: the LM head copy still gets wfmt
     return out

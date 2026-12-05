@@ -48,6 +48,19 @@ def lane_reduce(v, fn, init):
     return acc[0]
 
 
+def lane_reduce_rows(P):
+    """lane_reduce(row, np.add, 0) for every row of P at once (same rounding order)."""
+    p = np.zeros((len(P), pad_to(P.shape[1], 16)), F32)
+    p[:, :P.shape[1]] = P
+    p = p.reshape(len(P), -1, 16)
+    acc = np.zeros((len(P), 16), F32)
+    for k in range(p.shape[1]):
+        acc = acc + p[:, k]
+    while acc.shape[1] > 1:
+        acc = acc[:, 0::2] + acc[:, 1::2]
+    return acc[:, 0]
+
+
 class Machine:
     def __init__(self, image):
         self.mem = Mem(image.regions)
@@ -124,6 +137,22 @@ class Machine:
                 else:
                     row = unpack_rows(fmt, raw, 1, n)[0]
                 sp[i.a:i.a + n] = row[:n]
+            elif op == Op.STOREROW:
+                n = R(i.ra) + i.c
+                self.mem.write(addr, sp[i.b:i.b + n].astype('<f4').view(np.uint8))
+            elif op in (Op.STDOT, Op.STUPD):
+                rows, cols = (i.aux & 0xFF) * 16, (i.aux >> 8) * 16
+                S = self.mem.read(addr, rows * cols * 4).view('<f4').astype(F32).reshape(rows, cols)
+                if op == Op.STUPD:   # two IEEE roundings per product, one for the add
+                    S = sp[i.a] * S + sp[i.b:i.b + rows, None] * sp[None, i.c:i.c + cols]
+                    self.mem.write(addr, S.astype('<f4').view(np.uint8))
+                elif i.flags & 1:    # y[j] = sum_i x[i] S[i, j], rows folded in order
+                    x, acc = sp[i.b:i.b + rows].copy(), np.zeros(cols, F32)
+                    for r in range(rows):
+                        acc = acc + x[r] * S[r]
+                    sp[i.a:i.a + cols] = acc
+                else:                # y[i] = S[i, :] . x with the VPU's 16-lane reduction order per row
+                    sp[i.a:i.a + rows] = lane_reduce_rows(S * sp[i.b:i.b + cols])
             elif op >= Op.VADD:
                 self._vpu(i, op, R(i.ra) + i.imm)
             elif op == Op.LI:
@@ -156,7 +185,7 @@ class Machine:
             elif op in (Op.NOP, Op.WAIT):
                 pass
             else:
-                raise NotImplementedError(op.name)   # STDOT/STUPD land with the Mamba-2 compiler
+                raise NotImplementedError(op.name)
         return None
 
     def _gemv(self, i, fmt, rows, cols, base):

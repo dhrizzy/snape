@@ -118,6 +118,8 @@ scores, small tables. VPU and MAC outputs read/write it. Two read ports + one wr
 | KVDOT / KVAXPY | y=a, q or p=b, n = c + R[ra], hd = aux·32, row 0 at R[rb] + imm |
 | KVSTORE | src=b, hd = aux·32, row at R[rb] + imm |
 | LOADROW | dst=a, n = c + R[ra], addr = R[rb] + imm, flags[3:2] fmt (W4/W8/W16/F32) |
+| STOREROW | src=b, n = c + R[ra], addr = R[rb] + imm (F32) |
+| STDOT / STUPD | y or alpha word=a, x or u=b, w=c, rows = aux[7:0]·16, cols = aux[15:8]·16, S (F32 row-major) at R[rb] + imm; STDOT flags bit0 = transposed |
 | VPU | dst=a, src0=b, src1=c, n = imm + R[ra], aux = k (topk) |
 | Scalar | R[ra] = f(R[rb], R[c & 15], sext(imm)); LDS/STS use scratch word a |
 | LOOP / BNZ | counter or test register ra, absolute target imm |
@@ -136,6 +138,7 @@ attention length `1 + POS` needs no self-modifying code. Writes to R0 are droppe
 | `STDOT y, x, [rb+off], rows, cols, mode` | F32 state matrix, DOT or AXPY mode | Mamba `S·C`, DeltaNet `Sᵀk`, `Sᵀq` |
 | `STUPD [rb+off], rows, cols, α, u, w` | `S[i,:] = α·S[i,:] + u[i]·w` (read-modify-write) | Mamba and DeltaNet state update |
 | `LOADROW dst, [rb+off], n, fmt` | Copy one row from DDR to scratchpad, converting to F32 | Embedding lookup, RoPE cos/sin row, norm weights |
+| `STOREROW src, [rb+off], n` (v0.2) | Write one F32 scratchpad row back to DDR | Mamba conv state (too big for the scratchpad across 36 layers) |
 
 ### 6.2 VPU ops (the 14 proven in `sim/mpu_emu.py`), on scratchpad vectors, 16 lanes F32
 `add mul scale exp sigmoid tanh softplus clamp sum max rsqrt recip topk gather`, plus data movement `mov` and

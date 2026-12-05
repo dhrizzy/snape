@@ -7,6 +7,8 @@ One code path, switched by the config:
                                  sliding-window layers (ring-buffer KV) with their own RoPE base
   Granite MoE                  + embedding/residual/attention/logit multipliers, top-k MoE: BF16 router GEMV,
                                  VTOPK, softmax over the k picks, expert base = LDS index * stride (no host work)
+  Granite 4.0-H                + Mamba-2 layers (conv state + SSM state in PL DDR via LOADROW/STOREROW and
+                                 STUPD/STDOT), NoPE attention layers, shared MLP
 The per-token program is fully unrolled over layers and heads. Not yet: scaled RoPE, biases, logit soft-capping.
 """
 import numpy as np
@@ -17,7 +19,9 @@ from .hbprince import pack_rows
 from .isa import Op, ACC, ARGMAX
 
 # constant-table slots; RoPE gather indices start at C_PERM
-C_NEG1, C_EPS, C_INV_H, C_ATT, C_INV_HD, C_EMB, C_GC, C_GS, C_HALF, C_ONE, C_RES, C_LOGIT, C_PERM = range(13)
+(C_NEG1, C_EPS, C_INV_H, C_ATT, C_INV_HD, C_EMB, C_GC, C_GS, C_HALF, C_ONE, C_RES, C_LOGIT, C_INV_DIN,
+ C_PERM) = range(14)
+ATTN = ('full_attention', 'sliding_attention')
 R_KVROW, R_RING, R_NWIN = 8, 9, 10        # this position's KV row offset; ring row offset; window length
 R_EXP, R_ESTRIDE = 11, 12                 # chosen expert's base address; bytes per expert
 
@@ -33,7 +37,8 @@ def dims(cfg):
     types = cfg.get('layer_types') or ['full_attention'] * L
     rp = cfg.get('rope_parameters') or cfg.get('rope_scaling') or {}
     theta = {}
-    for t in set(types):   # transformers >= 5: rope_parameters is either flat or keyed by layer type
+    nope = cfg.get('position_embedding_type') == 'nope'   # Granite 4.0-H: attention layers have no RoPE
+    for t in ({} if nope else set(types) & set(ATTN)):   # rope_parameters is flat or keyed by layer type
         p = rp.get(t, rp) if isinstance(rp.get(t), dict) else rp
         if p.get('rope_type', 'default') != 'default':
             raise NotImplementedError(f"rope_type {p['rope_type']!r} (scaled RoPE) not supported yet")
@@ -45,7 +50,18 @@ def dims(cfg):
                 att_scale=cfg.get('attention_multiplier') or cfg.get('query_pre_attn_scalar', hd) ** -0.5,
                 emb_mult=np.sqrt(H) if gemma else cfg.get('embedding_multiplier', 1.0),
                 res_mult=cfg.get('residual_multiplier', 1.0), logit_div=cfg.get('logits_scaling', 1.0),
-                E=cfg.get('num_local_experts') or cfg.get('num_experts') or 0, topk=cfg.get('num_experts_per_tok', 0))
+                E=cfg.get('num_local_experts') or cfg.get('num_experts') or 0, topk=cfg.get('num_experts_per_tok', 0),
+                nope=nope, **mamba_dims(cfg, types))
+
+
+def mamba_dims(cfg, types):
+    if not set(types) - set(ATTN):
+        return dict(mh=0)
+    assert not cfg.get('mamba_proj_bias'), 'Mamba projection bias not supported yet'
+    mh, mhd, N, G = cfg['mamba_n_heads'], cfg['mamba_d_head'], cfg['mamba_d_state'], cfg['mamba_n_groups']
+    assert G == 1, 'shortcut: gated RMSNorm over one group only; per-group norm needed for n_groups > 1'
+    assert mhd % 16 == 0 and N % 16 == 0 and mhd // 16 < 256 and N // 16 < 256, 'STDOT/STUPD shape fields'
+    return dict(mh=mh, mhd=mhd, N=N, G=G, dconv=cfg['mamba_d_conv'], din=mh * mhd, conv=mh * mhd + 2 * G * N)
 
 
 def rope_table(hd, theta, ctx):
@@ -70,8 +86,10 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
 
     # ---- DDR plan (offsets from R3)
     perm = np.r_[np.arange(hd // 2, hd), np.arange(hd // 2)]          # rotate-half source index
-    consts = np.r_[-1.0, d['eps'], 1.0 / H, d['att_scale'], 1.0 / hd, d['emb_mult'],
-                   0.044715, np.sqrt(2 / np.pi), 0.5, 1.0, d['res_mult'], 1.0 / d['logit_div'], perm].astype(F32)
+    mh = d['mh']
+    din, conv, dconv, mhd, N = (d.get(k, 1) for k in ('din', 'conv', 'dconv', 'mhd', 'N'))
+    consts = np.r_[-1.0, d['eps'], 1.0 / H, d['att_scale'], 1.0 / hd, d['emb_mult'], 0.044715, np.sqrt(2 / np.pi),
+                   0.5, 1.0, d['res_mult'], 1.0 / d['logit_div'], 1.0 / din, perm].astype(F32)
     o_const = b.table(consts)
     emb = W['model.embed_tokens.weight']
     o_emb, emb_rb = b.place(pack_rows(W8, emb)), row_bytes(W8, H)   # one row read per token, so W8 is cheap
@@ -98,18 +116,39 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
                        e[2] - e[0] == ex[0][2] - ex[0][0] for i, e in enumerate(ex)), 'experts must be uniform'
             lay[-1].update(router=b.matrix(W16, W[moe + 'router.layer.weight']),   # routers stay BF16 (spec 3)
                            experts=ex[0], Fe=Fe, stride=stride)
+        sm = p + 'shared_mlp.'
+        if sm + 'input_linear.weight' in W:   # Granite 4.0-H shared MLP: input_linear = [gate | up]
+            gu = W[sm + 'input_linear.weight']
+            lay[-1].update(g=b.matrix(wfmt, gu[:F]), u=b.matrix(wfmt, gu[F:]),
+                           dn=b.matrix(wfmt, W[sm + 'output_linear.weight']))
+        mm = p + 'mamba.'
+        if mm + 'in_proj.weight' in W:   # Mamba-2 mixer; SSM input projections need 8-bit (sim finding)
+            cw = W[mm + 'conv1d.weight'][:, 0, :]                                   # [conv, dconv]
+            lay[-1].update(
+                in_proj=b.matrix(W8, W[mm + 'in_proj.weight']), out=b.matrix(wfmt, W[mm + 'out_proj.weight']),
+                convw=b.table(np.r_[cw.T, W[mm + 'conv1d.bias'][None]]), crb=row_bytes(FP32, conv),
+                A=b.table(-np.exp(W[mm + 'A_log'].astype(np.float64)).astype(F32)),
+                dtb=b.table(W[mm + 'dt_bias']), Dx=b.table(np.repeat(W[mm + 'D'], mhd)),
+                mnorm=b.table(W[mm + 'norm.weight']))
     o_norm = b.table(nw(W['model.norm.weight']))
     o_lm = b.matrix(wfmt, W.get('lm_head.weight', emb))
     kvs = kv_stride(hd)
-    rows = [win if ring and t == 'sliding_attention' else ctx for t in d['types']]
-    kv_base = np.cumsum([0] + [2 * nKV * r * kvs for r in rows])
+    rows = [win if ring and t == 'sliding_attention' else ctx if t in ATTN else 0 for t in d['types']]
+    # PL DDR per layer: attention -> K/V rows; Mamba -> (dconv-1) F32 conv-state rows + mh F32 [mhd x N] states
+    ssm_bytes = (dconv - 1) * row_bytes(FP32, conv) + mh * mhd * N * 4 if mh else 0
+    kv_base = np.cumsum([0] + [2 * nKV * r * kvs if t in ATTN else ssm_bytes for r, t in zip(rows, d['types'])])
     kv_off = lambda l, kh, which: int(kv_base[l] + (kh * 2 + which) * rows[l] * kvs)   # which: 0 = K, 1 = V
+    conv_off = lambda l, k: int(kv_base[l] + k * row_bytes(FP32, conv))
+    ssm_off = lambda l, h: int(kv_base[l] + (dconv - 1) * row_bytes(FP32, conv) + h * mhd * N * 4)
 
     # ---- scratchpad plan
     C = b.alloc(len(consts))
-    X, XN, NW, AO = b.alloc(H), b.alloc(H), b.alloc(max(H, hd)), b.alloc(H)
+    X, XN, NW, AO = b.alloc(H), b.alloc(H), b.alloc(max(H, hd, din if mh else 0)), b.alloc(H)
     Q, K, Vv, ATT = b.alloc(nH * hd), b.alloc(nKV * hd), b.alloc(nKV * hd), b.alloc(nH * hd)
-    S, T = b.alloc(ctx), b.alloc(max(F, ctx, H))
+    S, T = b.alloc(ctx), b.alloc(max(F, ctx, H, (conv + din) if mh else 0))
+    if mh:   # Mamba scratch: in_proj output [z | xBC | dt], conv window, per-head vectors, output
+        IP, CS, CW, XC = b.alloc(din + conv + mh), b.alloc((dconv - 1) * conv), b.alloc(conv), b.alloc(conv)
+        DT, DA, AT, UU, Y = b.alloc(mh), b.alloc(mh), b.alloc(mh), b.alloc(mhd), b.alloc(din)
     ROPE = {t: b.alloc(2 * hd) for t in o_rope}
     G, U, s = b.alloc(F), b.alloc(F), b.alloc(16)
     RL, TK, MO = (b.alloc(d['E']), b.alloc(2 * d['topk']), b.alloc(H)) if d['E'] else (None, None, None)
@@ -211,29 +250,8 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
         b.emit(Op.ANDI, ra=R_RING, rb=R_POS, imm=win - 1)
         b.emit(Op.MUL, ra=R_RING, rb=R_RING, c=6); b.emit(Op.ADD, ra=R_RING, rb=R_RING, c=R_KV)
         b.emit(Op.ADDI, ra=R_NWIN, rb=R_POS, imm=1); b.emit(Op.MINI, ra=R_NWIN, rb=R_NWIN, imm=win)
-    for l, w in enumerate(lay):
-        sliding = ring and d['types'][l] == 'sliding_attention'
-        row_reg, (n, nreg) = (R_RING, (0, R_NWIN)) if sliding else (R_KVROW, (1, R_POS))
-        b.emit(Op.MARK, imm=l)
-        rmsnorm(X, XN, w['n1'])
-        b.gemv(wfmt, Q, XN, w['q'], nH * hd, H)
-        b.gemv(wfmt, K, XN, w['k'], nKV * hd, H)
-        b.gemv(wfmt, Vv, XN, w['v'], nKV * hd, H)
-        if 'qn' in w:   # Qwen3 / Gemma 3: RMSNorm over each q/k head before RoPE
-            head_norm(Q, nH, w['qn'])
-            head_norm(K, nKV, w['kn'])
-        R = ROPE[d['types'][l]]
-        for h in range(nH):
-            rope(Q + h * hd, R)
-        for kh in range(nKV):
-            rope(K + kh * hd, R)
-            b.emit(Op.KVSTORE, b=K + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 0))
-            b.emit(Op.KVSTORE, b=Vv + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 1))
-        for h in range(nH):   # shortcut: one KVDOT per query head re-reads K for GQA groups; add grouping if KV-bound
-            kh = h // (nH // nKV)
-            b.emit(Op.KVDOT, a=S, b=Q + h * hd, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 0))
-            softmax(S, n, nreg)
-            b.emit(Op.KVAXPY, a=ATT + h * hd, b=S, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 1))
+    def attention(l, w):   # attention, o_proj, residual add, pre-MLP norm into XN
+        heads(l, w)
         if 'pf' in w:   # Gemma sandwich: norm the attention output, add, then a separate pre-FFN norm
             b.gemv(wfmt, AO, ATT, w['o'], H, nH * hd)
             rmsnorm(AO, AO, w['pa'])
@@ -246,6 +264,80 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True):
         else:
             b.gemv(wfmt, X, ATT, w['o'], H, nH * hd, flags=ACC)
             rmsnorm(X, XN, w['pa'])
+
+    def heads(l, w):   # q/k/v, RoPE, KV append, per-head attention -> ATT
+        sliding = ring and d['types'][l] == 'sliding_attention'
+        row_reg, (n, nreg) = (R_RING, (0, R_NWIN)) if sliding else (R_KVROW, (1, R_POS))
+        b.gemv(wfmt, Q, XN, w['q'], nH * hd, H)
+        b.gemv(wfmt, K, XN, w['k'], nKV * hd, H)
+        b.gemv(wfmt, Vv, XN, w['v'], nKV * hd, H)
+        if 'qn' in w:   # Qwen3 / Gemma 3: RMSNorm over each q/k head before RoPE
+            head_norm(Q, nH, w['qn'])
+            head_norm(K, nKV, w['kn'])
+        R = None if d['nope'] else ROPE[d['types'][l]]
+        for h in range(nH if R else 0):
+            rope(Q + h * hd, R)
+        for kh in range(nKV):
+            if R:
+                rope(K + kh * hd, R)
+            b.emit(Op.KVSTORE, b=K + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 0))
+            b.emit(Op.KVSTORE, b=Vv + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 1))
+        for h in range(nH):   # shortcut: one KVDOT per query head re-reads K for GQA groups; add grouping if KV-bound
+            kh = h // (nH // nKV)
+            b.emit(Op.KVDOT, a=S, b=Q + h * hd, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 0))
+            softmax(S, n, nreg)
+            b.emit(Op.KVAXPY, a=ATT + h * hd, b=S, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 1))
+
+    def mamba(l, w):   # Mamba-2 decode step; writes the mixer output (before out_proj) to Y
+        z, xbc, dtr = IP, IP + din, IP + din + conv
+        b.gemv(W8, IP, XN, w['in_proj'], din + conv + mh, H)
+        # depthwise causal conv over [state rows 0..dconv-2 | new xBC]; conv state lives in PL DDR
+        for k in range(dconv - 1):
+            b.loadrow(FP32, CS + k * conv, conv_off(l, k), conv, rb=R_KV)
+        for k in range(dconv):
+            b.loadrow(FP32, CW, w['convw'] + k * w['crb'], conv)
+            src = xbc if k == dconv - 1 else CS + k * conv
+            b.v(Op.VMUL, XC if k == 0 else T, src, CW, n=conv)
+            if k:
+                b.v(Op.VADD, XC, XC, T, n=conv)
+        b.loadrow(FP32, CW, w['convw'] + dconv * w['crb'], conv)
+        b.v(Op.VADD, XC, XC, CW, n=conv)
+        for k in range(dconv - 1):   # shift the window: rows 1.. and the new input move down one
+            b.emit(Op.STOREROW, b=xbc if k == dconv - 2 else CS + (k + 1) * conv, c=conv, rb=R_KV, imm=conv_off(l, k))
+        b.v(Op.VSIGMOID, T, XC, n=conv)
+        b.v(Op.VMUL, XC, XC, T, n=conv)
+        x, B, Cm = XC, XC + din, XC + din + d['G'] * N
+        # dt = softplus(dt + dt_bias); dA = exp(dt * A), A = -exp(A_log) precomputed
+        b.loadrow(FP32, AT, w['dtb'], mh)
+        b.v(Op.VADD, DT, dtr, AT, n=mh)
+        b.v(Op.VSOFTPLUS, DT, DT, n=mh)
+        b.loadrow(FP32, AT, w['A'], mh)
+        b.v(Op.VMUL, DA, DT, AT, n=mh)
+        b.v(Op.VEXP, DA, DA, n=mh)
+        shape = (N // 16) << 8 | (mhd // 16)
+        for h in range(mh):   # S_h = dA_h S_h + (dt_h x_h) B^T ;  y_h = S_h C
+            g = h // (mh // d['G'])
+            b.v(Op.VSCALE, UU, x + h * mhd, DT + h, n=mhd)
+            b.emit(Op.STUPD, a=DA + h, b=UU, c=B + g * N, aux=shape, rb=R_KV, imm=ssm_off(l, h))
+            b.emit(Op.STDOT, a=Y + h * mhd, b=Cm + g * N, aux=shape, rb=R_KV, imm=ssm_off(l, h))
+        b.loadrow(FP32, CW, w['Dx'], din)                # + D * x (D repeated per head at compile time)
+        b.v(Op.VMUL, T, x, CW, n=din)
+        b.v(Op.VADD, Y, Y, T, n=din)
+        b.v(Op.VSIGMOID, T, z, n=din)                   # gated RMSNorm: norm(y * silu(z))
+        b.v(Op.VMUL, T, T, z, n=din)
+        b.v(Op.VMUL, Y, Y, T, n=din)
+        rmsnorm(Y, Y, w['mnorm'], n=din, inv=C_INV_DIN)
+        b.gemv(wfmt, AO, Y, w['out'], H, din)
+
+    for l, w in enumerate(lay):
+        b.emit(Op.MARK, imm=l)
+        rmsnorm(X, XN, w['n1'])
+        if 'in_proj' in w:   # Granite 4.0-H Mamba layer: x += res_mult * out_proj(mixer)
+            mamba(l, w)
+            residual(AO)
+            rmsnorm(X, XN, w['pa'])
+        else:
+            attention(l, w)
         dense = (w.get('g'), w.get('u'), w.get('dn'))
         if 'router' in w:
             moe(MO, XN, w)

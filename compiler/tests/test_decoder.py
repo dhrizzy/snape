@@ -20,6 +20,10 @@ GEMMA = dict(CFG, model_type='gemma3_text', hidden_activation='gelu_pytorch_tanh
                               'full_attention': {'rope_type': 'default', 'rope_theta': 1000000.0}})
 GRANITE = dict(CFG, model_type='granitemoe', intermediate_size=96, num_local_experts=6, num_experts_per_tok=2,
                embedding_multiplier=12.0, attention_multiplier=0.0625, residual_multiplier=0.22, logits_scaling=6.0)
+HYBRID = dict(CFG, model_type='granitemoehybrid', intermediate_size=96, embedding_multiplier=12.0,
+              attention_multiplier=0.0625, residual_multiplier=0.22, logits_scaling=6.0, position_embedding_type='nope',
+              layer_types=['linear_attention', 'full_attention', 'linear_attention'], num_hidden_layers=3,
+              mamba_n_heads=4, mamba_d_head=32, mamba_d_state=32, mamba_n_groups=1, mamba_d_conv=4)
 
 
 def random_weights(cfg, seed=0, qk_norm=False, sandwich=False):
@@ -31,9 +35,22 @@ def random_weights(cfg, seed=0, qk_norm=False, sandwich=False):
          'lm_head.weight': r.normal(size=(d['V'], H)) * 0.2}
     for l in range(d['L']):
         p = f'model.layers.{l}.'
-        mlp = (() if d['E'] else (('mlp.gate_proj', (F, H)), ('mlp.up_proj', (F, H)), ('mlp.down_proj', (H, F))))
-        for n, shape in (('self_attn.q_proj', (d['nH'] * hd, H)), ('self_attn.k_proj', (d['nKV'] * hd, H)),
-                         ('self_attn.v_proj', (d['nKV'] * hd, H)), ('self_attn.o_proj', (H, d['nH'] * hd))) + mlp:
+        hybrid = cfg['model_type'] == 'granitemoehybrid'
+        mlp = (() if d['E'] else (('shared_mlp.input_linear', (2 * F, H)), ('shared_mlp.output_linear', (H, F)))
+               if hybrid else (('mlp.gate_proj', (F, H)), ('mlp.up_proj', (F, H)), ('mlp.down_proj', (H, F))))
+        attn = (('self_attn.q_proj', (d['nH'] * hd, H)), ('self_attn.k_proj', (d['nKV'] * hd, H)),
+                ('self_attn.v_proj', (d['nKV'] * hd, H)), ('self_attn.o_proj', (H, d['nH'] * hd)))
+        if d['types'][l] == 'linear_attention':   # Mamba-2 mixer
+            din, conv, mh = d['din'], d['conv'], d['mh']
+            m = p + 'mamba.'
+            attn = (('mamba.in_proj', (din + conv + mh, H)), ('mamba.out_proj', (H, din)))
+            W[m + 'conv1d.weight'] = 0.5 * r.normal(size=(conv, 1, d['dconv']))
+            W[m + 'conv1d.bias'] = 0.1 * r.normal(size=conv)
+            W[m + 'A_log'] = np.log(r.uniform(1, 16, size=mh))
+            W[m + 'D'] = 1 + 0.1 * r.normal(size=mh)
+            W[m + 'dt_bias'] = np.log(np.expm1(r.uniform(0.01, 0.1, size=mh)))
+            W[m + 'norm.weight'] = 1 + 0.1 * r.normal(size=din)
+        for n, shape in attn + mlp:
             W[p + n + '.weight'] = r.normal(size=shape) / np.sqrt(shape[1])
         if d['E']:   # Granite MoE: input_linear = [gate | up] per expert
             m = p + 'block_sparse_moe.'
@@ -64,19 +81,44 @@ def float_logits(cfg, W, tokens):
     rope = lambda v, pos, rt: v * rt[pos, :hd] + v[..., perm] * rt[pos, hd:]
     emb = fake_quant(W8, W['model.embed_tokens.weight']).astype(np.float64)
     Ks, Vs, out = [[] for _ in range(d['L'])], [[] for _ in range(d['L'])], []
+    silu = lambda v: v / (1 + np.exp(-v))
+    if d['mh']:
+        mh, mhd, N, din, cv = d['mh'], d['mhd'], d['N'], d['din'], d['conv']
+        cstate = [np.zeros((d['dconv'] - 1, cv)) for _ in range(d['L'])]
+        sstate = [np.zeros((mh, mhd, N)) for _ in range(d['L'])]
     for pos, t in enumerate(tokens):
         x = emb[t] * np.float64(np.float32(d['emb_mult']))
         rm = d['res_mult']
         for l in range(d['L']):
             p = f'model.layers.{l}.'
             xn = norm(x, p + 'input_layernorm.weight')
+            if d['types'][l] == 'linear_attention':   # Mamba-2 decode step (HF torch_forward, seq_len 1)
+                m = p + 'mamba.'
+                zxd = fake_quant(W8, W[m + 'in_proj.weight']).astype(np.float64) @ xn
+                z, xbc, dt = zxd[:din], zxd[din:din + cv], zxd[din + cv:]
+                win = np.vstack([cstate[l], xbc])                       # [dconv, conv]
+                cstate[l] = win[1:]
+                xc = silu((win.T * W[m + 'conv1d.weight'][:, 0, :]).sum(1) + W[m + 'conv1d.bias'])
+                xs, B, Cm = xc[:din].reshape(mh, mhd), xc[din:din + N], xc[din + N:]
+                dt = np.logaddexp(0, dt + W[m + 'dt_bias'])
+                dA = np.exp(dt * -np.exp(W[m + 'A_log'].astype(np.float64)))
+                sstate[l] = sstate[l] * dA[:, None, None] + (dt[:, None] * xs)[:, :, None] * B[None, None, :]
+                y = (sstate[l] @ Cm + W[m + 'D'][:, None] * xs).reshape(-1) * silu(z)
+                y = y / np.sqrt(np.mean(y * y) + d['eps']) * W[m + 'norm.weight']
+                x = x + q(m + 'out_proj.weight') @ y * rm
+                xn = norm(x, p + 'post_attention_layernorm.weight')
+                F = d['F']
+                gu = q(p + 'shared_mlp.input_linear.weight')
+                x = x + q(p + 'shared_mlp.output_linear.weight') @ (silu(gu[:F] @ xn) * (gu[F:] @ xn)) * rm
+                continue
             Q = (q(p + 'self_attn.q_proj.weight') @ xn).reshape(nH, hd)
             Kn = (q(p + 'self_attn.k_proj.weight') @ xn).reshape(nKV, hd)
             if p + 'self_attn.q_norm.weight' in W:
                 Q, Kn = norm(Q, p + 'self_attn.q_norm.weight'), norm(Kn, p + 'self_attn.k_norm.weight')
             typ = d['types'][l]
-            Q = rope(Q, pos, rts[typ])
-            Ks[l].append(rope(Kn, pos, rts[typ]))
+            if not d['nope']:
+                Q, Kn = rope(Q, pos, rts[typ]), rope(Kn, pos, rts[typ])
+            Ks[l].append(Kn)
             Vs[l].append((q(p + 'self_attn.v_proj.weight') @ xn).reshape(nKV, hd))
             first = max(0, pos + 1 - d['win']) if typ == 'sliding_attention' else 0
             K, V = np.stack(Ks[l][first:]), np.stack(Vs[l][first:])  # [n, nKV, hd]
@@ -93,8 +135,11 @@ def float_logits(cfg, W, tokens):
             else:
                 x = x + ao * rm
                 xn = norm(x, p + 'post_attention_layernorm.weight')
-            silu = lambda v: v / (1 + np.exp(-v))
-            if d['E']:   # top-k on router logits, softmax over the k picks (Granite)
+            if p + 'shared_mlp.input_linear.weight' in W:   # Granite 4.0-H attention layer + shared MLP
+                F = d['F']
+                gu = q(p + 'shared_mlp.input_linear.weight')
+                x = x + q(p + 'shared_mlp.output_linear.weight') @ (silu(gu[:F] @ xn) * (gu[F:] @ xn)) * rm
+            elif d['E']:   # top-k on router logits, softmax over the k picks (Granite)
                 m = p + 'block_sparse_moe.'
                 rl = fake_quant(W16, W[m + 'router.layer.weight']).astype(np.float64) @ xn
                 top = np.argsort(-rl)[:d['topk']]
@@ -116,8 +161,8 @@ def float_logits(cfg, W, tokens):
 
 
 @pytest.mark.parametrize('cfg,extra', [(CFG, {}), (CFG, dict(qk_norm=True)),
-                                       (GEMMA, dict(qk_norm=True, sandwich=True)), (GRANITE, {})],
-                         ids=['llama', 'qwen3-qknorm', 'gemma3-sliding', 'granite-moe'])
+                                       (GEMMA, dict(qk_norm=True, sandwich=True)), (GRANITE, {}), (HYBRID, {})],
+                         ids=['llama', 'qwen3-qknorm', 'gemma3-sliding', 'granite-moe', 'granite4h-mamba2'])
 def test_tiny_decoder_logits_and_greedy(cfg, extra):
     W = random_weights(cfg, **extra)
     tokens = [17, 404, 999, 3, 512, 77, 1002, 250]

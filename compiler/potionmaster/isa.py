@@ -9,6 +9,10 @@ Per-op meaning of the fields:
   KVAXPY   y=a p=b n=c+R[ra] hd=aux*32 row0=R[rb]+imm         y = sum_j p[j] V_j
   KVSTORE  src=b hd=aux*32 row=R[rb]+imm
   LOADROW  dst=a n=c+R[ra] addr=R[rb]+imm  flags: fmt<<2      (dequantised to F32)
+  STOREROW src=b n=c+R[ra] addr=R[rb]+imm                     (F32 row back to DDR, e.g. Mamba conv state)
+  STDOT    y=a x=b S at R[rb]+imm, rows=aux[7:0]*16 cols=aux[15:8]*16 (F32 row-major)
+           flags bit0 = 0: y[i] = sum_j S[i,j] x[j]   1: y[j] = sum_i x[i] S[i,j]
+  STUPD    S at R[rb]+imm, rows/cols as STDOT: S[i,j] = sp[a] * S[i,j] + u[i] * w[j],  u=b w=c
   VPU      dst=a src0=b src1=c n=imm+R[ra] aux=k (topk)
   scalar   R[ra] = f(R[rb], R[c & 15], sext(imm));  LDS/STS use scratch word a
   LOOP     R[ra] -= 1; if R[ra] != 0: pc = imm        BNZ: if R[ra] != 0: pc = imm
@@ -26,6 +30,7 @@ class Op(IntEnum):
     NOP = 0x00; HALT = 0x01; WAIT = 0x02; MARK = 0x03; LOOP = 0x04; BNZ = 0x05
     LI = 0x08; ADDI = 0x09; ADD = 0x0A; MUL = 0x0B; SHL = 0x0C; ANDI = 0x0D; MINI = 0x0E; LDS = 0x0F; STS = 0x10
     GEMV = 0x20; KVDOT = 0x21; KVAXPY = 0x22; KVSTORE = 0x23; STDOT = 0x24; STUPD = 0x25; LOADROW = 0x26
+    STOREROW = 0x27
     VADD = 0x40; VMUL = 0x41; VSCALE = 0x42; VEXP = 0x43; VSIGMOID = 0x44; VTANH = 0x45; VSOFTPLUS = 0x46
     VCLAMP = 0x47; VSUM = 0x48; VMAX = 0x49; VRSQRT = 0x4A; VRECIP = 0x4B; VTOPK = 0x4C; VGATHER = 0x4D
     VMOV = 0x4E; VBCAST = 0x4F
