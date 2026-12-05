@@ -14,9 +14,14 @@ C_NEG1, C_EPS, C_INV_H, C_ATT, C_PERM = range(5)    # constant-table slots; RoPE
 
 def dims(cfg):
     H, nH = cfg['hidden_size'], cfg['num_attention_heads']
+    rp = cfg.get('rope_parameters') or cfg.get('rope_scaling') or {}   # transformers >= 5 nests rope_theta here
+    if rp.get('rope_type', 'default') != 'default':
+        raise NotImplementedError(f"rope_type {rp['rope_type']!r} (scaled RoPE) not supported yet")
+    if cfg.get('attention_bias') or cfg.get('mlp_bias'):
+        raise NotImplementedError('projection biases not supported yet')
     return dict(H=H, L=cfg['num_hidden_layers'], nH=nH, nKV=cfg.get('num_key_value_heads', nH),
                 hd=cfg.get('head_dim') or H // nH, F=cfg['intermediate_size'], V=cfg['vocab_size'],
-                eps=cfg.get('rms_norm_eps', 1e-6), theta=cfg.get('rope_theta', 10000.0))
+                eps=cfg.get('rms_norm_eps', 1e-6), theta=rp.get('rope_theta', cfg.get('rope_theta', 10000.0)))
 
 
 def rope_table(hd, theta, ctx):
