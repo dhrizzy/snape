@@ -1,6 +1,7 @@
-# MPU v1 architecture spec (ZCU102 edition), draft 0.1
+# MPU v1 architecture spec (ZCU102 edition), draft 0.2
 
-Status: draft for review. Items marked **[OPEN]** are decided in Phase 2/3. Numbers marked *(verify)* come from memory of
+Status: draft for review. 0.2 records the Phase 2 decisions made while writing the bit-exact reference
+(`compiler/mpu/`); the reference is the executable form of this document. Items marked **[OPEN]** are decided in Phase 2/3. Numbers marked *(verify)* come from memory of
 vendor docs and must be checked against UG1182/UG1085 before RTL depends on them.
 
 ## 1. Purpose and scope
@@ -54,6 +55,10 @@ is an exact-format baseline.
 Activation quantisation (hardware, per 32-block of x): `amax = max|x|`, `d = amax/127` (FP32, IEEE division),
 `q = round_half_away(x · (127/amax))` with `127/amax` computed once per block; `d = 0 ⇒ q = 0`.
 Block dot product: `int32 Σ q_w·q_x` (exact), then `acc += float(sum) · (d_w · d_x)` in FP32, **in block order**.
+Blocks past `cols` (row padding) get `q_x = 0`, so they add exactly zero.
+W16 (BF16) GEMV takes x in F32 unquantised: per 16-byte beat the 8 products are summed as a fixed pairwise tree
+`((p0+p1)+(p2+p3))+((p4+p5)+(p6+p7))`, then `acc += beat_sum` in beat order.
+Integers stored in the scratchpad (top-k and argmax indices) are exact F32 values (< 2^24).
 
 ## 4. Memory
 
@@ -72,7 +77,9 @@ Block dot product: `int32 Σ q_w·q_x` (exact), then `acc += float(sum) · (d_w 
 ### 4.3 KV cache (PL DDR)
 Per layer, per KV head: K rows and V rows, one row per position, `head_dim` int8 values + `head_dim/32` FP16 scales,
 row stride padded to 16 B. Sliding-window layers use a ring buffer of `window` rows (row = pos mod window).
-**[OPEN]** inline vs separate scale array; decided by measured KV bandwidth in Phase 3.
+v0.2 decision (provisional until the Phase 3 KV bandwidth measurement): scales **inline**, row =
+`hd` int8 | `hd/32` FP16 | pad to 16 B (hd 64 → 80 B, 128 → 144 B, 256 → 272 B). `KVSTORE` quantises with the A8
+rule and rounds `d` to FP16 (round to nearest even).
 
 ### 4.4 Recurrent state (PL DDR)
 Mamba-2 / DeltaNet state is F32 in PL DDR (Granite-4.0-H-1B state is several MB per layer, too big for BRAM).
@@ -88,6 +95,10 @@ scores, small tables. VPU and MAC outputs read/write it. Two read ports + one wr
 - The sequencer fetches 128-bit instructions from DDR (through a small instruction cache) and runs the per-token
   program `N_TOKENS` times: embedding lookup → layers → LM head with on-the-fly argmax → next token fed back.
   **No CPU involvement per layer or per token.** Generated token ids are written to a ring buffer the host reads.
+  Token loop (v0.2): before each run the sequencer clears R0–R15, loads `REG_BASE[]`, sets R1 = POS + t and
+  R2 = token; `HALT` ends the token. A `GEMV` with `ARGMAX` latches its row index as NEXT_TOKEN, which is written to
+  the output ring at HALT and becomes R2 of the next run. Prompt tokens are fed by the host one run at a time with
+  `N_TOKENS = 1` until the prompt array exists (Phase 6).
 - Units run in order with a scoreboard on scratchpad ranges, so a stream op and an independent VPU op can overlap.
   `WAIT` forces completion. **[OPEN]** whether v1 needs overlap at all (decode is bandwidth-bound).
 - Prefetch: the stream engine may begin the next `GEMV`'s DDR reads while the current one drains, to hide DRAM
@@ -95,9 +106,25 @@ scores, small tables. VPU and MAC outputs read/write it. Two read ports + one wr
 
 ## 6. Instruction set (v0.1)
 
-128-bit fixed format: `[127:120] opcode | [119:112] flags | [111:96] fmt/aux | [95:64] imm32 | [63:46] dst | [45:28] src0 | [27:10] src1 | [9:0] reg fields`.
-Scratchpad operands are 18-bit word addresses; DDR addresses are `R[rb] + imm32`. Exact bit packing **[OPEN]** until
-the RTL decoder is written; the compiler and reference share one Python definition.
+128-bit fixed format, little-endian in DDR (v0.2, defined in `compiler/mpu/isa.py`):
+
+| Bits | 127:120 | 119:112 | 111:96 | 95:64 | 63:46 | 45:28 | 27:10 | 9:6 | 5:2 | 1:0 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Field | op | flags | aux | imm | a | b | c | ra | rb | 0 |
+
+| Op class | Field use |
+|---|---|
+| GEMV | y=a, x=b, rows = c + R[ra], cols = aux·32, addr = R[rb] + imm; flags: bit0 ACC, bit1 ARGMAX, [3:2] fmt (W4/W8/W16) |
+| KVDOT / KVAXPY | y=a, q or p=b, n = c + R[ra], hd = aux·32, row 0 at R[rb] + imm |
+| KVSTORE | src=b, hd = aux·32, row at R[rb] + imm |
+| LOADROW | dst=a, n = c + R[ra], addr = R[rb] + imm, flags[3:2] fmt (W4/W8/W16/F32) |
+| VPU | dst=a, src0=b, src1=c, n = imm + R[ra], aux = k (topk) |
+| Scalar | R[ra] = f(R[rb], R[c & 15], sext(imm)); LDS/STS use scratch word a |
+| LOOP / BNZ | counter or test register ra, absolute target imm |
+
+Scratchpad operands are 18-bit word addresses. DDR offsets (`imm`) are unsigned 32-bit added to a 64-bit base
+register; scalar immediates are sign-extended. Every count is **static part + register** (R0 = 0 for static), so
+attention length `1 + POS` needs no self-modifying code. Writes to R0 are dropped.
 
 ### 6.1 Stream/MAC ops (the only ops that touch weights, KV or state)
 | Op | Semantics | Covers |
@@ -113,11 +140,14 @@ the RTL decoder is written; the compiler and reference share one Python definiti
 ### 6.2 VPU ops (the 14 proven in `sim/mpu_emu.py`), on scratchpad vectors, 16 lanes F32
 `add mul scale exp sigmoid tanh softplus clamp sum max rsqrt recip topk gather`, plus data movement `mov` and
 `bcast` (scalar → vector). `scale` takes its scalar from a scratchpad word. `topk` writes indices (as integers) and
-values. Transcendentals use a fixed range-reduction + polynomial algorithm, defined in Phase 2 and mirrored
-bit-exactly by the reference **[OPEN]**.
+values (ties → lower index first). Reductions (`sum`, `max`): lane l folds elements i ≡ l (mod 16) in order, then a
+pairwise tree over the 16 lanes. `rsqrt` = IEEE `sqrt` then IEEE divide; `recip` = IEEE divide.
+Transcendentals use a fixed range-reduction + polynomial algorithm, mirrored bit-exactly by the reference
+**[OPEN]**; until it is defined the reference uses numpy float32 (may differ from RTL in the last ulp).
 
 ### 6.3 Scalar / control ops
-`LI, ADDI, ADD, MUL, SHL` on 16 × 64-bit registers; `LDS/STS` (scalar ↔ scratchpad word, e.g. read a top-k expert
+`LI, ADDI, ADD, MUL, SHL, ANDI, MINI` on 16 × 64-bit registers (ANDI/MINI added in v0.2 for ring-buffer
+rows `pos mod window` and window length `min(pos+1, window)`); `LDS/STS` (scalar ↔ scratchpad word, e.g. read a top-k expert
 index); `LOOP rc, target` (decrement and branch if non-zero); `BNZ`; `WAIT unit-mask`; `MARK id` (timestamp into the
 trace buffer); `HALT`. Registers `R0=0`, `R1=POS`, `R2=TOKEN` are preset by hardware.
 
@@ -153,14 +183,19 @@ the base registers**, no bitstream reload.
 128 MAC/cycle × 250 MHz consumes 16 GB/s of W4 weights: just enough to saturate PS DDR. Compute is deliberately small.
 
 ## 11. Verification
-1. `compiler/ref`: bit-exact integer/F32 reference of every op above (Phase 2), checked against HF transformers
+1. `compiler/mpu/ref.py`: bit-exact integer/F32 reference of every op above (Phase 2), checked against HF transformers
    (≥95% top-1 agreement on greedy decode) and against `sim/mpu_emu.py` semantics.
+   Status (v0.2): all ops except STDOT/STUPD; a tiny random Llama (GQA, padding, odd vocab) compiled by
+   `compiler/mpu/llama.py` matches a float64 model at cosine ≥ 0.9999 per position, and the on-device greedy loop
+   reproduces argmax decoding. HF comparison on a real checkpoint is next.
 2. cocotb unit tests per RTL block, driven by vectors from the reference; exact match required.
 3. Full-layer and full-model tests in Verilator/Icarus with the compiled image of a tiny random model.
 4. On board: token-for-token match with the reference on real models.
 
 ## 12. Open questions
 - PS DDR4 real bandwidth and HP-port efficiency (Phase 0 measurement).
-- KV scale layout; scratchpad banking; whether unit overlap is needed in v1.
-- Exact transcendental algorithm; instruction bit packing.
+- KV scale layout (inline chosen provisionally); scratchpad banking; whether unit overlap is needed in v1.
+- Exact transcendental algorithm.
+- GQA: v0.2 issues one KVDOT/KVAXPY per query head, so a K/V row is re-read once per head in its group. Add a
+  grouped mode if the Phase 3 KV measurements show it matters.
 - Verify model names/sizes: TinyLlama-1.1B, Llama-3.2-1B, Qwen3-0.6B, Gemma-3-1B, Granite-3.1-1B-A400M, Granite-4.0-H-1B.
