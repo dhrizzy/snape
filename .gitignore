@@ -1,0 +1,14 @@
+tools/
+handoff/
+models/
+build/
+vivado/build/
+.Xil/
+*.jou
+*.log
+__pycache__/
+*.mpub
+*.vcd
+*.fst
+sim_build/
+results.xml
