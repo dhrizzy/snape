@@ -84,10 +84,11 @@ def rope_table(hd, theta, ctx, p=None):
     return np.concatenate([np.cos(ang), sin], axis=1).astype(F32)
 
 
-def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=False, kv_stats=None, kv_fmt=W16):
+def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=None, dry=False, kv_stats=None, kv_fmt=W16):
     """kv_fmt: W16 = BF16 K/V (default: no block-scale outliers, ~exact attention; ~1.9x KV bytes, a few % of chip
     time thanks to grouped GQA). 0 = KV8 (int8 + fp16 scale per 32, + KV smoothing) for KV-bandwidth-starved targets."""
     d = dims(cfg)
+    kv_smooth = kv_fmt != W16 if kv_smooth is None else kv_smooth   # only KV8 needs it; BF16 KV has no block outliers
     if kv_smooth and not dry:   # exact reparameterisation that conditions K/V for KV8 (hbprince.smooth_kv)
         W = smooth_kv(W, d, gemma=d['gemma'], stats=kv_stats)
     H, L, nH, nKV, hd, F, V, win = (d[k] for k in ('H', 'L', 'nH', 'nKV', 'hd', 'F', 'V', 'win'))

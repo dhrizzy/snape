@@ -45,6 +45,21 @@ def quant_a8(x):
 
 
 
+A16_MAX = 32767
+
+
+def quant_a16(x):
+    """GEMV activation quantisation (v1, replaces A8 for GEMV): per 32-block, d = amax/32767,
+    q = rha(x * (32767/amax)) in int16; d = 0 -> q = 0. A8 broke outlier tokens (Qwen3 first-token cosine 0.953 vs
+    0.999998). int8 weight x int16 activation fits one DSP48 (27x18); a 32-wide block dot stays exact in int32."""
+    xb = np.asarray(x, F32).reshape(-1, QK)
+    amax = np.abs(xb).max(axis=1)
+    d = amax / F32(A16_MAX)
+    inv = np.divide(F32(A16_MAX), amax, out=np.zeros_like(amax), where=amax > 0)
+    q = np.clip(round_half_away(xb * inv[:, None]), -A16_MAX, A16_MAX).astype(np.int16)
+    return q, d
+
+
 def row_bytes(fmt, cols):
     if fmt == W4:
         return cdiv(cols, SB) * 144     # 128 B nibbles + 8 fp16 scales = 9 beats

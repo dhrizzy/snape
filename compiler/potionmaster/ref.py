@@ -5,7 +5,7 @@ arithmetic are all checked together. The RTL must match it word for word.
 """
 import numpy as np
 
-from .formats import (F32, QK, W4, W8, W16, cdiv, pad_to, row_bytes, unpack_rows, quant_a8, dot_q,
+from .formats import (F32, QK, W4, W8, W16, cdiv, pad_to, row_bytes, unpack_rows, quant_a8, quant_a16, dot_q,
                       dot_w16, kv_stride, kv_pack, kv_unpack)
 from .isa import Op, ACC, ARGMAX, SCALE, decode, sext32
 
@@ -212,7 +212,7 @@ class Machine:
         if fmt in (W4, W8):   # x is quantised once at issue time; blocks past cols are q=0
             xp = np.zeros(cdiv(cols, 256) * 256, F32)
             xp[:cols] = sp[i.b:i.b + cols]
-            qx, dx = quant_a8(xp)
+            qx, dx = quant_a16(xp)   # v1: A16 activations for GEMV (spec 3)
         else:
             xp = np.zeros(rb // (2 if fmt == W16 else 4), F32)
             xp[:cols] = sp[i.b:i.b + cols]

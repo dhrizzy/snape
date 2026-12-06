@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from potionmaster.build import Builder
-from potionmaster.formats import F32, W4, W8, W16, FP32, quant_a8, unpack_rows, round_half_away
+from potionmaster.formats import F32, W4, W8, W16, FP32, quant_a8, quant_a16, unpack_rows, round_half_away
 from potionmaster.hbprince import quant_w, pack_rows, fake_quant
 from potionmaster.isa import Op, Instr, LAYOUT, ARGMAX, ACC, encode, decode
 from potionmaster.ref import Machine, lane_reduce
@@ -91,7 +91,7 @@ def test_gemv_matches_independent_math(fmt, rows, cols):
     if fmt == W16:
         want = fake_quant(W16, w).astype(np.float64) @ x
     else:   # independent path: float64 dot of the dequantised weights and the dequantised A8 activations
-        q, d = quant_a8(np.r_[x, np.zeros(-cols % 256, F32)])
+        q, d = quant_a16(np.r_[x, np.zeros(-cols % 256, F32)])
         want = fake_quant(fmt, w).astype(np.float64) @ (q.astype(np.float64) * d[:, None]).reshape(-1)[:cols]
     np.testing.assert_allclose(got, want, rtol=1e-4, atol=1e-4 * np.abs(want).max())
     k = m.next_token

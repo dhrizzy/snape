@@ -45,7 +45,8 @@ Peak PS DDR4 bandwidth is ~17–19 GB/s *(verify)*; Phase 0 measures the real fi
 | W4 | GGML **Q4_0** semantics: block of 32, `value = d·(q−8)`, q∈[0,15], d = FP16 | Default weights |
 | W8 | GGML **Q8_0**: block of 32, `value = d·q`, q∈[−127,127], d = FP16 | Sensitive tensors (SSM/linear-attn input projections) |
 | W16 | BF16 | Routers, norms, biases, small vectors |
-| A8 | Q8_0 applied to the MAC input vector at issue time | Activations into the MAC array |
+| A16 (v1) | int16 per 32-block, F32 scale `amax/32767`, applied to the GEMV input at issue time | Activations into the MAC array (was A8: measured to break outlier tokens) |
+| A8 | Q8_0 rule, F32 scale | Query into KV8 `KVDOT` only |
 | KV8 | Q8_0 per 32 elements of a head row | KV cache |
 | F32 | IEEE binary32 | Scratchpad, VPU, recurrent state, accumulators |
 
