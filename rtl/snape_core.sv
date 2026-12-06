@@ -1,0 +1,231 @@
+// snape_core: in-order, blocking sequencer for ISA v0.3 (compiler/potionmaster/isa.py). Runs one token:
+// fetch 128-bit instructions at prog_base + 16*pc, decode, execute on
+//   stream_engine (GEMV W4/W8; writeback plain / ACC / ARGMAX), vpu_core (owns the scratchpad),
+//   kv_unit (BF16 KVSTORE / KVDOT / KVAXPY), the row unit (LOADROW FP32 / W8 / W4) and the scalar ALU.
+// Units share the scratchpad through vpu_core's host port; only the executing unit drives it.
+// First integration target: dense decoders (Llama family). Not yet: SCALE (MoE), STOREROW / STSCAN (Mamba),
+// W16 GEMV (routers), KV8, LDS/STS.
+module snape_core #(parameter int SPW = 16384) (
+    input  logic          clk,
+    input  logic          rst_n,
+    input  logic          start,
+    input  logic [39:0]   prog_base,
+    input  logic [63:0]   reg3, reg4,          // REG_BASE presets: R3 weights base, R4 KV base
+    input  logic [63:0]   pos, token,
+    output logic          done,
+    output logic [31:0]   next_token,
+    // blocking beat port (same-cycle response): fetch, rows, KV
+    output logic          mr_valid,
+    output logic [39:0]   mr_addr,
+    input  logic [127:0]  mr_data,
+    output logic          mw_valid,
+    output logic [39:0]   mw_addr,
+    output logic [127:0]  mw_data,
+    // stream engine lane ports
+    output logic [3:0]    m_req_valid,
+    output logic [39:0]   m_req_addr [4],
+    input  logic [3:0]    m_req_ready,
+    input  logic [3:0]    m_rsp_valid,
+    input  logic [127:0]  m_rsp_data [4],
+    // host access to the scratchpad (load / readback while idle)
+    input  logic          h_we,
+    input  logic [17:0]   h_addr,
+    input  logic [31:0]   h_wdata,
+    output logic [31:0]   h_rdata
+);
+    localparam logic [7:0] HALT = 8'h01, WAIT = 8'h02, MARK = 8'h03, LOOP = 8'h04, BNZ = 8'h05, NOP = 8'h00,
+        LI = 8'h08, ADDI = 8'h09, ADD = 8'h0A, MUL = 8'h0B, SHL = 8'h0C, ANDI = 8'h0D, MINI = 8'h0E,
+        GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26;
+    localparam logic [7:0] F_ACC = 8'h01, F_ARGMAX = 8'h02;
+
+    // ---------------- registers and decode
+    logic [63:0]  R [16];
+    logic [31:0]  pc;
+    logic [127:0] ins;
+    wire  [7:0]   op    = ins[127:120];
+    wire  [7:0]   flags = ins[119:112];
+    wire  [15:0]  aux   = ins[111:96];
+    wire  [31:0]  imm   = ins[95:64];
+    wire  [17:0]  fa    = ins[63:46];
+    wire  [17:0]  fb    = ins[45:28];
+    wire  [17:0]  fc    = ins[27:10];
+    wire  [3:0]   ra    = ins[9:6];
+    wire  [3:0]   rb    = ins[5:2];
+    wire  [1:0]   fmt   = flags[3:2];
+    wire  [63:0]  sx    = {{32{imm[31]}}, imm};
+    function automatic logic [63:0] rr(input logic [3:0] k);
+        return k == 0 ? 64'd0 : R[k];
+    endfunction
+    wire  [39:0]  maddr = 40'(rr(rb) + 64'(imm));
+
+    typedef enum logic [3:0] {IDLE, FETCH, EXEC, WAIT_SE, WAIT_VPU, WAIT_KV, ROW_D, ROW_S, ARG_WR, FIN} st_t;
+    st_t st;
+
+    // ---------------- scratchpad (inside vpu_core) port mux
+    logic        s_we;
+    logic [17:0] s_addr;
+    logic [31:0] s_wdata, s_rdata, s_rdata_q;
+    always_ff @(posedge clk) s_rdata_q <= s_rdata;            // stream engine x reads see data next cycle
+
+    // ---------------- VPU
+    logic vpu_go, vpu_busy;
+    vpu_core #(.SPW(SPW)) vpu (.clk, .rst_n, .cmd_valid(vpu_go), .op, .flags, .a(fa), .b(fb), .c(fc),
+        .n(18'(imm[17:0]) + 18'(rr(ra))), .rows(aux), .par({imm[31:18], 4'b0000}), .busy(vpu_busy),
+        .h_we(s_we), .h_addr(s_addr), .h_wdata(s_wdata), .h_rdata(s_rdata));
+
+    // ---------------- stream engine (GEMV)
+    logic        se_go, se_done, se_xen, se_yv;
+    logic [17:0] se_xaddr, se_yrow;
+    logic [31:0] se_ydata, wb_sum;
+    stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt == 2'd1), .rows(18'(fc + 18'(rr(ra)))),
+        .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata_q),
+        .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
+        .y_valid(se_yv), .y_row(se_yrow), .y_data(se_ydata), .done(se_done));
+    fp32_add wa (.a(s_rdata), .b(se_ydata), .y(wb_sum));          // ACC: y = old + W x
+    logic [31:0] amax, idx_f;
+    logic [17:0] aidx;
+    logic        ahave;
+    int28_to_fp32 ci (.v(28'(aidx)), .y(idx_f));
+
+    // ---------------- KV unit
+    logic        kv_go, kv_busy, kv_spwe, kv_rdv, kv_wrv;
+    logic [17:0] kv_raddr, kv_waddr;
+    logic [31:0] kv_wdata;
+    logic [39:0] kv_rdaddr, kv_wraddr;
+    logic [127:0] kv_wrdata;
+    kv_unit kv (.clk, .rst_n, .cmd_valid(kv_go), .op, .a(fa), .b(fb), .n(fc + 18'(rr(ra))),
+        .hd({aux[4:0], 5'b0}), .g(5'(aux[11:8]) + 5'd1), .addr(maddr), .busy(kv_busy),
+        .sp_raddr(kv_raddr), .sp_rdata(s_rdata), .sp_we(kv_spwe), .sp_waddr(kv_waddr), .sp_wdata(kv_wdata),
+        .rd_valid(kv_rdv), .rd_addr(kv_rdaddr), .rd_done(kv_rdv), .rd_data(mr_data),
+        .wr_valid(kv_wrv), .wr_addr(kv_wraddr), .wr_data(kv_wrdata), .wr_done(kv_wrv));
+
+    // ---------------- row unit (LOADROW): FP32 one beat per element; W8/W4 data beat then scale beat
+    logic [17:0]  rn, ri;
+    logic [39:0]  raddr0;
+    logic [127:0] rbeat;
+    logic [39:0]  r_data_addr, r_scale_addr;
+    logic [7:0]   rq;
+    logic [15:0]  rd16;
+    logic [31:0]  rq_f, rd_f, rval;
+    int28_to_fp32 rc1 (.v(28'($signed(rq))), .y(rq_f));
+    fp16_to_fp32  rc2 (.h(rd16), .y(rd_f));
+    fp32_mul      rmu (.a(rq_f), .b(rd_f), .y(rval));
+    always_comb begin
+        case (fmt)
+            2'd3:    r_data_addr = raddr0 + 40'(ri >> 2) * 40'd16;
+            2'd1:    r_data_addr = raddr0 + 40'(ri >> 8) * 40'd272 + 40'(ri[7:4]) * 40'd16;
+            default: r_data_addr = raddr0 + 40'(ri >> 8) * 40'd144 + 40'(ri[7:5]) * 40'd16;
+        endcase
+        r_scale_addr = fmt == 2'd1 ? raddr0 + 40'(ri >> 8) * 40'd272 + 40'd256
+                                   : raddr0 + 40'(ri >> 8) * 40'd144 + 40'd128;
+        rd16 = mr_data[16 * ri[7:5] +: 16];
+        if (fmt == 2'd1) rq = rbeat[8 * ri[3:0] +: 8];
+        else             rq = 8'({4'b0, ri[4] ? rbeat[8 * ri[3:0] + 4 +: 4] : rbeat[8 * ri[3:0] +: 4]}) - 8'd8;
+    end
+
+    // ---------------- scratchpad / memory port muxing
+    always_comb begin
+        s_we = 0; s_addr = h_addr; s_wdata = h_wdata;
+        mr_valid = 0; mr_addr = 0; mw_valid = 0; mw_addr = 0; mw_data = 0;
+        case (st)
+            IDLE:    s_we = h_we;
+            FETCH:   begin mr_valid = 1; mr_addr = prog_base + 40'(pc) * 40'd16; end
+            WAIT_SE: begin
+                if (se_xen) s_addr = fb + se_xaddr;            // x index -> scratch address
+                else if (se_yv) begin
+                    s_addr  = fa + se_yrow;
+                    s_we    = !(flags & F_ARGMAX);
+                    s_wdata = (flags & F_ACC) ? wb_sum : se_ydata;
+                end
+            end
+            WAIT_KV: begin
+                s_addr = kv_spwe ? kv_waddr : kv_raddr; s_we = kv_spwe; s_wdata = kv_wdata;
+                mr_valid = kv_rdv; mr_addr = kv_rdaddr;
+                mw_valid = kv_wrv; mw_addr = kv_wraddr; mw_data = kv_wrdata;
+            end
+            ROW_D: begin
+                mr_valid = 1; mr_addr = r_data_addr;
+                if (fmt == 2'd3) begin s_we = 1; s_addr = fa + ri; s_wdata = mr_data[32 * ri[1:0] +: 32]; end
+            end
+            ROW_S:  begin mr_valid = 1; mr_addr = r_scale_addr; s_we = 1; s_addr = fa + ri; s_wdata = rval; end
+            ARG_WR: begin s_we = 1; s_addr = fa + ri; s_wdata = ri == 0 ? amax : idx_f; end
+            default: ;
+        endcase
+    end
+    assign h_rdata = s_rdata;
+
+    function automatic logic fgt(input logic [31:0] x, input logic [31:0] y);
+        if (x[30:0] == 0 && y[30:0] == 0) return 1'b0;
+        if (x[31] != y[31]) return !x[31];
+        return x[31] ? (x[30:0] < y[30:0]) : (x[30:0] > y[30:0]);
+    endfunction
+    function automatic logic feq(input logic [31:0] x, input logic [31:0] y);
+        return x == y || (x[30:0] == 0 && y[30:0] == 0);
+    endfunction
+
+    // ---------------- control
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            st <= IDLE; done <= 0; vpu_go <= 0; se_go <= 0; kv_go <= 0; next_token <= 32'hFFFFFFFF;
+        end else begin
+            done <= 0; vpu_go <= 0; se_go <= 0; kv_go <= 0;
+            case (st)
+                IDLE: if (start) begin
+                    for (int k = 0; k < 16; k++) R[k] <= 64'd0;
+                    R[1] <= pos; R[2] <= token; R[3] <= reg3; R[4] <= reg4;
+                    pc <= 0; st <= FETCH;
+                end
+                FETCH: begin ins <= mr_data; pc <= pc + 1; st <= EXEC; end
+                EXEC: begin
+                    st <= FETCH;
+                    case (op)
+                        HALT: st <= FIN;
+                        NOP, WAIT, MARK: ;
+                        LI:   if (ra != 0) R[ra] <= sx;
+                        ADDI: if (ra != 0) R[ra] <= rr(rb) + sx;
+                        ADD:  if (ra != 0) R[ra] <= rr(rb) + rr(fc[3:0]);
+                        MUL:  if (ra != 0) R[ra] <= rr(rb) * rr(fc[3:0]);
+                        SHL:  if (ra != 0) R[ra] <= rr(rb) << imm[5:0];
+                        ANDI: if (ra != 0) R[ra] <= rr(rb) & sx;
+                        MINI: if (ra != 0) R[ra] <= (rr(rb) < sx) ? rr(rb) : sx;
+                        LOOP: begin if (ra != 0) R[ra] <= rr(ra) - 1; if (rr(ra) - 1 != 0) pc <= imm; end
+                        BNZ:  if (rr(ra) != 0) pc <= imm;
+                        GEMV: begin se_go <= 1; ahave <= 0; st <= WAIT_SE; end
+                        KVDOT, KVAXPY, KVSTORE: begin kv_go <= 1; st <= WAIT_KV; end
+                        LOADROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_D; end
+                        default: if (op >= 8'h40) begin vpu_go <= 1; st <= WAIT_VPU; end
+                    endcase
+                end
+                WAIT_VPU: if (!vpu_go && !vpu_busy) st <= FETCH;
+                WAIT_KV:  if (!kv_go && !kv_busy) st <= FETCH;
+                WAIT_SE: begin
+                    if (se_yv && (flags & F_ARGMAX))         // keep the first max: ties -> lower row
+                        if (!ahave || fgt(se_ydata, amax) || (feq(se_ydata, amax) && se_yrow < aidx)) begin
+                            amax <= se_ydata; aidx <= se_yrow; ahave <= 1;
+                        end
+                    if (se_done) begin
+                        if (flags & F_ARGMAX) begin ri <= 0; st <= ARG_WR; end
+                        else st <= FETCH;
+                    end
+                end
+                ARG_WR: begin
+                    ri <= ri + 1;
+                    if (ri == 1) begin next_token <= 32'(aidx); st <= FETCH; end
+                end
+                ROW_D: begin
+                    if (fmt == 2'd3) begin
+                        ri <= ri + 1;
+                        if (ri + 1 >= rn) st <= FETCH;
+                    end else begin rbeat <= mr_data; st <= ROW_S; end
+                end
+                ROW_S: begin
+                    ri <= ri + 1;
+                    if (ri + 1 >= rn) st <= FETCH;
+                    else st <= ROW_D;
+                end
+                FIN: begin done <= 1; st <= IDLE; end
+                default: st <= IDLE;
+            endcase
+        end
+    end
+endmodule
