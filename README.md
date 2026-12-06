@@ -26,7 +26,24 @@ memory; nothing in the hardware is model-specific.
 Position 0 (no attention history) matches HF to cosine 0.999999 with BF16 weights; the remaining gap is 8-bit
 activation/KV precision on small models (see `context.md`).
 
-Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0**: Phase 2 complete (bit-exact reference + compiler, 5 model families on real checkpoints).
+## RTL status (v2, SystemVerilog, each block bit-exact against the Potionmaster reference machine)
+
+| Block | File | Verified by |
+|---|---|---|
+| MAC block (W4/W8 x A16, exact int) | `rtl/mac_block_dot.sv` | 2,718 random/edge blocks |
+| IEEE-754 FP32 mul / add / div / sqrt (RNE, subnormals) | `rtl/fp32*.sv` | 40,225 + 20,000 vectors vs numpy |
+| fp16->fp32, int->fp32 converters | `rtl/fp_conv.sv` | via GEMV lane tests |
+| A16 activation quantiser | `rtl/a16_quant.sv` | 3,000 blocks vs `quant_a16` |
+| Snape `exp` (fixed FP32 op sequence) | `rtl/smath_exp.sv` | 22,019 inputs vs `smath.exp` |
+| GEMV lane / stream lane (real DDR layout) | `rtl/gemv_lane.sv`, `rtl/stream_lane.sv` | 600 rows; packed matrices vs reference GEMV |
+| 4-lane stream engine (whole GEMV) | `rtl/stream_engine.sv` | 4 GEMVs through a random-latency memory model |
+| Vector unit (15 ops incl. RMSNorm, softmax, RoPE, SwiGLU) | `rtl/vpu_core.sv` | 160 random instructions vs reference `_exec` |
+| BF16 KV unit (store, grouped dot, combine) | `rtl/kv_unit.sv` | 40 random ops vs reference `_exec` |
+| Sequencer (whole token) | `rtl/snape_core.sv` | in progress: whole tiny Llama vs reference |
+
+Tests: `tb/test_*.py` (cocotb + Icarus); run with the toolchain from `env.ps1`.
+
+Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (reference + compiler, 5 model families on real checkpoints); v1 architecture (ISA v0.3, run-ahead stream engine, A16 activations, BF16 KV) and v2 RTL in progress.
 
 | Folder | Contents |
 |---|---|
