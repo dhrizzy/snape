@@ -24,7 +24,7 @@ A, B, C, P = 0, 1024, 2048, 3072   # dst, src0, src1/weights/tables, params
 
 def instr(rng):
     op = rng.choice([Op.VADD, Op.VMUL, Op.VSCALE, Op.VMOV, Op.VBCAST, Op.VEXP, Op.VSIGMOID, Op.VRECIP, Op.VRSQRT,
-                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE])
+                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE, Op.VTANH, Op.VGEGLU])
     if op == Op.VNORM:
         rows, n = rng.randint(1, 3), rng.choice([32, 48, 64, 100])
         return Instr(op, a=A, b=B, c=C, imm=n | (P // 16) << 18, aux=rows)
@@ -58,7 +58,7 @@ async def random_vpu_ops(dut):
     dut.rst_n.value = 1
     rng = random.Random(21)
     m = Machine(Builder().image(0))
-    for t in range(160):
+    for t in range(200):
         ins = instr(rng)
         sp = fill(rng, ins.op)
         for k in range(SPW):                           # load DUT scratchpad
@@ -91,13 +91,13 @@ async def random_vpu_ops(dut):
                 bad.append((k, hex(got), hex(int(want[k]))))
             await NextTimeStep()
         assert not bad, f'op {ins.op.name} n={n} rows={ins.aux} flags={ins.flags}: {len(bad)} words differ, first {bad[:4]}'
-    dut._log.info('160 random VPU instructions: scratchpad bit-exact with the reference machine')
+    dut._log.info('200 random VPU instructions: scratchpad bit-exact with the reference machine')
 
 
 def test_vpu():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'smath_exp.sv', 'vpu_core.sv')
+    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'smath_exp.sv', 'smath_tanh.sv', 'vpu_core.sv')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='vpu_core', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'vpu', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='vpu_core', test_module='test_vpu', test_dir=Path(__file__).parent)

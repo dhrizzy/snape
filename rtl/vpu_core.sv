@@ -1,6 +1,6 @@
 // VPU core (spec 6.2, ISA v0.3): micro-sequenced, one element per cycle, bit-exact with the reference
 // (potionmaster/ref.py _vpu/_macro). Implements the ops the v0.3 programs use:
-//   VADD VMUL VSCALE VMOV VBCAST VEXP VSIGMOID VRECIP VRSQRT VSUM VMAX  +  VNORM VSOFTMAX VSWIGLU VROPE
+//   VADD VMUL VSCALE VMOV VBCAST VEXP VSIGMOID VTANH VRECIP VRSQRT VSUM VMAX + VNORM VSOFTMAX VSWIGLU VGEGLU VROPE
 // Reductions follow the reference's order exactly: lane l = i mod 16 folds its elements (zero/-inf padded to a
 // multiple of 16), then a pairwise tree 16 -> 8 -> 4 -> 2 -> 1. VROPE processes pairs (i, i + n/2) so the in-place
 // rotation reads before it writes. The scratchpad is internal here (SPW words) with a test/host port.
@@ -24,7 +24,9 @@ module vpu_core #(parameter int SPW = 4096) (
 );
     localparam logic [7:0] VADD = 8'h40, VMUL = 8'h41, VSCALE = 8'h42, VEXP = 8'h43, VSIGMOID = 8'h44,
                            VSUM = 8'h48, VMAX = 8'h49, VRSQRT = 8'h4A, VRECIP = 8'h4B, VMOV = 8'h4E, VBCAST = 8'h4F,
-                           VNORM = 8'h50, VSOFTMAX = 8'h51, VROPE = 8'h52, VSWIGLU = 8'h53;
+                           VNORM = 8'h50, VSOFTMAX = 8'h51, VROPE = 8'h52, VSWIGLU = 8'h53, VTANH = 8'h45,
+                           VGEGLU = 8'h54;
+    `include "smath_consts.svh"
     localparam logic [31:0] ONE = 32'h3F800000, ZERO = 32'h00000000, NINF = 32'hFF800000, NEG1 = 32'hBF800000;
 
     logic [31:0] sp [SPW];
@@ -43,6 +45,19 @@ module vpu_core #(parameter int SPW = 4096) (
     fp32_div  us3 (.a(ONE), .b(t_a), .y(f_sig));
     fp32_mul  uw (.a(f_sig), .b(u), .y(t_m));                         // swiglu: (sigmoid(g) * g) * up
     fp32_mul  uw2 (.a(t_m), .b(v), .y(f_swi));
+    logic [31:0] f_tanh, g1, g2, g3, g4, g5, g6, g7, g8, g9, f_geg;
+    smath_tanh ut (.x(u), .y(f_tanh));
+    // gelu_tanh(g) * up, in the reference order: ((tanh((g*g*g*C + g) * S) + 1) * g) * 0.5 * up
+    fp32_mul ug1 (.a(u),  .b(u), .y(g1));
+    fp32_mul ug2 (.a(g1), .b(u), .y(g2));
+    fp32_mul ug3 (.a(g2), .b(GELU_C), .y(g3));
+    fp32_add ug4 (.a(g3), .b(u), .y(g4));
+    fp32_mul ug5 (.a(g4), .b(GELU_S), .y(g5));
+    smath_tanh ug6 (.x(g5), .y(g6));
+    fp32_add ug7 (.a(g6), .b(ONE), .y(g7));
+    fp32_mul ug8 (.a(g7), .b(u), .y(g8));
+    fp32_mul ug9 (.a(g8), .b(32'h3F000000), .y(g9));
+    fp32_mul ugA (.a(g9), .b(v), .y(f_geg));
 
     // ---- sequencer state
     typedef enum logic [3:0] {IDLE, ELEM, RED, TREE, N_POST, N_OUT, SM_EXP, SM_SUM, SM_RCP, SM_SCL, ROPE} st_t;
@@ -69,7 +84,7 @@ module vpu_core #(parameter int SPW = 4096) (
             ELEM: begin
                 u = sp[b_ + i];
                 v = (op_ == VSCALE) ? sp[c_] : sp[c_ + i];
-                if (op_ == VSWIGLU) v = sp[c_ + i];
+                if (op_ == VSWIGLU || op_ == VGEGLU) v = sp[c_ + i];
             end
             RED: begin                                     // lane fold: sum -> acc + x (VNORM: x*x first)
                 if (op_ == VNORM) begin u = xin; v = xin; end
@@ -160,6 +175,8 @@ module vpu_core #(parameter int SPW = 4096) (
                     VMOV: sp[a_ + i] <= u;
                     VBCAST: sp[a_ + i] <= sc;
                     VSWIGLU: sp[a_ + i] <= f_swi;
+                    VTANH: sp[a_ + i] <= f_tanh;
+                    VGEGLU: sp[a_ + i] <= f_geg;
                     default: ;
                 endcase
                 i <= i + 1;
