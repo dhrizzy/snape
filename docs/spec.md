@@ -202,3 +202,38 @@ the base registers**, no bitstream reload.
 - GQA: v0.2 issues one KVDOT/KVAXPY per query head, so a K/V row is re-read once per head in its group. Add a
   grouped mode if the Phase 3 KV measurements show it matters.
 - Verify model names/sizes: TinyLlama-1.1B, Llama-3.2-1B, Qwen3-0.6B, Gemma-3-1B, Granite-3.1-1B-A400M, Granite-4.0-H-1B.
+
+## 13. ISA v0.3 and the decoupled stream engine (v1 work, 2026-12-06)
+
+Measured with snape-perf (`compiler/potionmaster/perf.py`), which runs the real compiled programs:
+
+1. **Instruction wall.** With v0.2 micro-ops the chip was bound by thousands of serial VPU instructions per token
+   (55-70% of time). v0.3 adds fused, row-batched ops, each defined as the exact micro-op sequence it replaces
+   (bit-identical results): `VNORM`, `VSOFTMAX`, `VROPE`, `VSWIGLU`, `VGEGLU`, grouped-GQA `KVDOT`/`KVAXPY`
+   (one K/V read serves up to 16 query heads; head h's rows at `pad16(n)`), `STSCAN` (Mamba state update +
+   readout, all heads, one state pass), and the `GEMV` `SCALE` flag (`y += p * (W x)`, MoE expert combine).
+   Field encodings are in `isa.py`. Instructions per token fell 5-8x.
+2. **Latency wall.** At 3D-DRAM bandwidth (~100 TB/s) streaming a typical matrix takes ~10 ns, but a dependent
+   DRAM access costs ~60 ns, so the chip becomes latency-bound, not bandwidth-bound. Required microarchitecture:
+   - **Run-ahead stream engine.** Every weight/KV/state address that is not computed from data is known ahead of
+     time and is prefetched into staging SRAM. Only MoE expert fetches are data-dependent: all k experts are
+     issued together right after top-k, so they pay one latency per layer.
+   - **Per-unit instruction queues** (stream / VPU / scalar), so a unit waiting on a dependency doesn't block dispatch.
+   - **Compiler scheduling.** MoE blocks are emitted in three phases (all gate/up fetches, all activations, all
+     down-projections); y is still accumulated in the same order, so results are unchanged.
+3. **Remaining limits (Qwen3-30B-A3B):** per-layer die-to-die sync (2 all-reduces ≈ 0.5 µs conservative) and a
+   ~20-step dependent chain per layer (~12-15 cycles each). Hardware targets: an in-package reduction network
+   ≤ 100 ns per all-reduce; shorter chains (fused residual+norm, fused attention).
+
+Chip tokens/s at 4K context (conservative = 8 dies × 16 TB/s, 0.25 µs sync; aggressive = 8 × 32 TB/s, 0.10 µs):
+
+| Model | Conservative | Aggressive | Bound by |
+|---|---|---|---|
+| Qwen3-0.6B | 30.7K | 47.7K | sync, VPU chain |
+| Llama-3.1-8B | 13.6K | 23.9K | weights, sync |
+| Qwen3-30B-A3B (MoE) | 14.2K | 21.6K | sync, VPU chain |
+| Granite-4.0-H-Small (MoE hybrid) | 9.6K | 16.4K | weights (W4+W8), VPU |
+| Qwen3-235B-A22B (MoE) | 4.1K | 6.5K | weights, VPU |
+| Llama-3.3-70B (dense) | 2.1K | 3.9K | weights (bandwidth physics) |
+
+These are model projections, to be calibrated against ZCU102 measurements in v3.

@@ -18,7 +18,7 @@ from transformers import AutoConfig, AutoModelForCausalLM
 sys.path.insert(0, str(Path(__file__).parent))
 from potionmaster.formats import W4                               # noqa: E402
 from potionmaster.models import compile_model                     # noqa: E402
-from potionmaster.perf import ZCU102, CHIP, report                # noqa: E402
+from potionmaster.perf import ZCU102, CHIP, CHIP_AGGR, report     # noqa: E402
 
 DEFAULT = ['HuggingFaceTB/SmolLM2-135M', 'Qwen/Qwen3-0.6B', 'unsloth/gemma-3-1b-it',
            'ibm-granite/granite-3.1-1b-a400m-instruct', 'ibm-granite/granite-4.0-h-1b']
@@ -50,7 +50,7 @@ def main():
     ap.add_argument('--sync-us', default='', help='chip only: comma list of per-layer sync+overhead times (us)')
     a = ap.parse_args()
     pos = [int(p) for p in a.pos.split(',')]
-    hws = [replace(h, overlap=a.overlap, decoupled=a.decoupled) for h in (ZCU102, CHIP)]
+    hws = [replace(h, overlap=a.overlap, decoupled=a.decoupled) for h in (ZCU102, CHIP, CHIP_AGGR)]
     if a.sync_us:   # sensitivity sweep: chip variants with different per-layer sync cost
         hws = [replace(CHIP, overlap=a.overlap, decoupled=a.decoupled, layer_sync_s=float(s) * 1e-6,
                        name=f'chip, sync {s} us/layer')

@@ -46,6 +46,8 @@ ZCU102 = HW('ZCU102 (250 MHz, PS DDR 16 GB/s x0.85, PL DDR 4.8 GB/s x0.8)', f_hz
 CHIP = HW('Snape chip (1 GHz, 8 dies x 16 TB/s x0.8, conservative)', f_hz=1e9, w_bw=128e12 * 0.8,
           kv_bw=128e12 * 0.8, mac_bpc=128e12 / 1e9, vpu_lanes=4096, vpu_lat=12, mem_lat=60,
           layer_sync_s=2 * 0.25e-6)   # 2 all-reduces/layer; mpu_fit's +0.10 us "layer overhead" is now modelled per op
+CHIP_AGGR = replace(CHIP, name='Snape chip (1 GHz, 8 dies x 32 TB/s x0.8, aggressive)', w_bw=256e12 * 0.8,
+                    kv_bw=256e12 * 0.8, mac_bpc=256e12 / 1e9, layer_sync_s=2 * 0.10e-6)
 
 UNIT = {}
 for o in Op:
@@ -188,7 +190,12 @@ def token_cycles(image, hw, pos, prog=None):
             s = pages(rg); rd[s] = np.maximum(rd[s], end)
         for rg in writes:
             wr[pages(rg)] = end
-        t_issue = start + hw.issue if hw.overlap else end
+        if barrier or not hw.overlap:
+            t_issue = end
+        elif hw.decoupled:   # per-unit instruction queues: dispatch never waits for a stalled unit (deep queues)
+            t_issue += hw.issue
+        else:                # single in-order issue: a stalled instruction blocks everything behind it
+            t_issue = start + hw.issue
         busy[cls] = busy.get(cls, 0.0) + cyc
     total = max(unit_free.values())
     return total, busy

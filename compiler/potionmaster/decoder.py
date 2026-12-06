@@ -180,6 +180,8 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
     ROPE = {t: b.alloc(2 * hd) for t in o_rope}
     G, U, s = b.alloc(F), b.alloc(F), b.alloc(16)
     RL, TK, MO = (b.alloc(d['E']), b.alloc(2 * d['topk']), b.alloc(H)) if d['E'] else (None, None, None)
+    Fe_max = max([w['Fe'] for w in lay if 'Fe' in w] or [0])
+    EB = b.alloc(d['topk'] * 3 * Fe_max) if Fe_max else None   # per-expert G|U|T: experts pipeline, no WAR stalls
     LOGITS = b.alloc(V if not lm_argmax else 2)
 
     def rmsnorm(x, y, off, n=H, pblk=0, rows=1):   # VNORM; pblk 0/1/2 = params for n = H / hd / din
@@ -217,15 +219,23 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
         rbase, off0 = b.seg(w['experts'][0])             # expert block may sit past 2 GB
         rel = tuple(o - (w['experts'][0] - off0) for o in w['experts'])
         b.v(Op.VSCALE, y, x, C + C_ZERO, n=H)             # y = 0 (x * 0.0); experts accumulate into it
-        for j in range(k):
+        def expert_base(j):   # R_EXP = expert id * stride + segment base (3 scalar ops, recomputed per phase)
             b.emit(Op.LDS, ra=R_EXP, a=TK + k + j)
             b.emit(Op.MUL, ra=R_EXP, rb=R_EXP, c=R_ESTRIDE)
             b.emit(Op.ADD, ra=R_EXP, rb=R_EXP, c=rbase)
+        bufs = [(EB + j * 3 * Fe_max, EB + (j * 3 + 1) * Fe_max, EB + (j * 3 + 2) * Fe_max) for j in range(k)]
+        # three phases so the stream engine fetches all experts back-to-back while the VPU works behind it;
+        # the y accumulation order (j = 0..k-1) is unchanged, so results are bit-identical
+        for j, (Gj, Uj, _) in enumerate(bufs):
+            expert_base(j)
+            b.gemv(wfmt, Gj, x, rel[0], w['Fe'], H, rb=R_EXP)
+            b.gemv(wfmt, Uj, x, rel[1], w['Fe'], H, rb=R_EXP)
+        for Gj, Uj, Tj in bufs:
+            b.v(Op.VSWIGLU if d['act'] == 'silu' else Op.VGEGLU, Tj, Gj, Uj, n=w['Fe'])
+        for j, (_, _, Tj) in enumerate(bufs):
+            expert_base(j)
             b.li(R_PW, TK + j)                            # this expert's routing weight
-            b.gemv(wfmt, G, x, rel[0], w['Fe'], H, rb=R_EXP)
-            b.gemv(wfmt, U, x, rel[1], w['Fe'], H, rb=R_EXP)
-            b.v(Op.VSWIGLU if d['act'] == 'silu' else Op.VGEGLU, T, G, U, n=w['Fe'])
-            b.emit(Op.GEMV, flags=SCALE | wfmt << 2, aux=w['Fe'] // QK, imm=rel[2], a=y, b=T, c=H, ra=R_PW,
+            b.emit(Op.GEMV, flags=SCALE | wfmt << 2, aux=w['Fe'] // QK, imm=rel[2], a=y, b=Tj, c=H, ra=R_PW,
                    rb=R_EXP)                              # y += p_j * down(.)
 
     # ---- per-token program
