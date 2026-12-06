@@ -14,8 +14,8 @@ The per-token program is fully unrolled over layers and heads. Not yet: scaled R
 import numpy as np
 
 from .build import Builder, R_POS, R_TOK, R_W, R_KV
-from .formats import F32, QK, W4, W8, W16, FP32, row_bytes, kv_stride
-from .hbprince import pack_rows, smooth_kv
+from .formats import F32, QK, W4, W8, W16, FP32, pad_to, row_bytes, kv_stride
+from .hbprince import smooth_kv
 from .isa import Op, ACC, ARGMAX
 
 # constant-table slots; RoPE gather indices start at C_PERM
@@ -36,13 +36,13 @@ def dims(cfg):
     gemma = cfg['model_type'].startswith('gemma')
     types = cfg.get('layer_types') or ['full_attention'] * L
     rp = cfg.get('rope_parameters') or cfg.get('rope_scaling') or {}
-    theta = {}
+    theta, rope = {}, {}
     nope = cfg.get('position_embedding_type') == 'nope'   # Granite 4.0-H: attention layers have no RoPE
     for t in ({} if nope else set(types) & set(ATTN)):   # rope_parameters is flat or keyed by layer type
         p = rp.get(t, rp) if isinstance(rp.get(t), dict) else rp
-        if p.get('rope_type', 'default') != 'default':
+        if p.get('rope_type', 'default') not in ('default', 'llama3'):
             raise NotImplementedError(f"rope_type {p['rope_type']!r} (scaled RoPE) not supported yet")
-        theta[t] = p.get('rope_theta', cfg.get('rope_theta', 10000.0))
+        theta[t], rope[t] = p.get('rope_theta', cfg.get('rope_theta', 10000.0)), p
     win = cfg.get('sliding_window') if 'sliding_attention' in types else None
     return dict(H=H, L=L, nH=nH, nKV=cfg.get('num_key_value_heads', nH), hd=hd, F=cfg['intermediate_size'],
                 V=cfg['vocab_size'], eps=cfg.get('rms_norm_eps', 1e-6), types=types, theta=theta, win=win,
@@ -51,7 +51,7 @@ def dims(cfg):
                 emb_mult=np.sqrt(H) if gemma else cfg.get('embedding_multiplier', 1.0),
                 res_mult=cfg.get('residual_multiplier', 1.0), logit_div=cfg.get('logits_scaling', 1.0),
                 E=cfg.get('num_local_experts') or cfg.get('num_experts') or 0, topk=cfg.get('num_experts_per_tok', 0),
-                nope=nope, **mamba_dims(cfg, types))
+                nope=nope, rope=rope, **mamba_dims(cfg, types))
 
 
 def mamba_dims(cfg, types):
@@ -64,9 +64,16 @@ def mamba_dims(cfg, types):
     return dict(mh=mh, mhd=mhd, N=N, G=G, dconv=cfg['mamba_d_conv'], din=mh * mhd, conv=mh * mhd + 2 * G * N)
 
 
-def rope_table(hd, theta, ctx):
-    """Row per position: [cos (hd) | sin with the rotate-half sign folded in (hd)]."""
+def rope_table(hd, theta, ctx, p=None):
+    """Row per position: [cos (hd) | sin with the rotate-half sign folded in (hd)]. p: HF rope parameters."""
     inv = 1.0 / theta ** (np.arange(0, hd, 2) / hd)
+    if p and p.get('rope_type') == 'llama3':   # HF _compute_llama3_parameters
+        fac, lo, hi, old = p['factor'], p['low_freq_factor'], p['high_freq_factor'], p['original_max_position_embeddings']
+        wl = 2 * np.pi / inv
+        scaled = np.where(wl > old / lo, inv / fac, inv)
+        sm = (old / wl - lo) / (hi - lo)
+        medium = ~(wl < old / hi) & ~(wl > old / lo)
+        inv = np.where(medium, (1 - sm) * scaled / fac + sm * scaled, scaled)
     ang = np.outer(np.arange(ctx), inv)
     ang = np.concatenate([ang, ang], axis=1)
     sin = np.sin(ang)
@@ -74,16 +81,16 @@ def rope_table(hd, theta, ctx):
     return np.concatenate([np.cos(ang), sin], axis=1).astype(F32)
 
 
-def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
+def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=False):
     d = dims(cfg)
-    if kv_smooth:   # exact reparameterisation that conditions K/V for KV8 (hbprince.smooth_kv)
+    if kv_smooth and not dry:   # exact reparameterisation that conditions K/V for KV8 (hbprince.smooth_kv)
         W = smooth_kv(W, d, gemma=d['gemma'])
     H, L, nH, nKV, hd, F, V, win = (d[k] for k in ('H', 'L', 'nH', 'nKV', 'hd', 'F', 'V', 'win'))
     assert H % QK == 0 and F % QK == 0 and hd % QK == 0 and nH % nKV == 0
     assert d['act'] in ('silu', 'gelu_pytorch_tanh'), d['act']
     ring = win is not None and win < ctx            # sliding layers only need a ring once ctx exceeds the window
     assert not ring or win & (win - 1) == 0, 'ring buffer needs a power-of-two window'
-    b = Builder()
+    b = Builder(dry=dry)
     nw = (lambda w: w + 1) if d['gemma'] else (lambda w: w)   # Gemma RMSNorm scales by (1 + weight)
 
     # ---- DDR plan (offsets from R3)
@@ -93,9 +100,12 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
     consts = np.r_[-1.0, d['eps'], 1.0 / H, d['att_scale'], 1.0 / hd, d['emb_mult'], 0.044715, np.sqrt(2 / np.pi),
                    0.5, 1.0, d['res_mult'], 1.0 / d['logit_div'], 1.0 / din, perm].astype(F32)
     o_const = b.table(consts)
+    npar = np.zeros(48, F32)
+    npar[[0, 1, 16, 17, 32, 33]] = [1.0 / H, d['eps'], 1.0 / hd, d['eps'], 1.0 / din, d['eps']]
+    o_np = b.table(npar)
     emb = W['model.embed_tokens.weight']
-    o_emb, emb_rb = b.place(pack_rows(W8, emb)), row_bytes(W8, H)   # one row read per token, so W8 is cheap
-    o_rope = {t: b.table(rope_table(hd, th, ctx)) for t, th in d['theta'].items()}
+    o_rope = {t: b.table(rope_table(hd, th, ctx, d['rope'].get(t))) for t, th in d['theta'].items()}
+    o_emb, emb_rb = b.rows(W8, emb), row_bytes(W8, H)   # one row read per token, so W8 is cheap
     rope_rb = row_bytes(FP32, 2 * hd)
     names = dict(n1='input_layernorm', q='self_attn.q_proj', k='self_attn.k_proj', v='self_attn.v_proj',
                  o='self_attn.o_proj', g='mlp.gate_proj', u='mlp.up_proj', dn='mlp.down_proj',
@@ -153,65 +163,44 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
     C = b.alloc(len(consts))
     X, XN, NW, AO = b.alloc(H), b.alloc(H), b.alloc(max(H, hd, din if mh else 0)), b.alloc(H)
     Q, K, Vv, ATT = b.alloc(nH * hd), b.alloc(nKV * hd), b.alloc(nKV * hd), b.alloc(nH * hd)
-    S, T = b.alloc(ctx), b.alloc(max(F, ctx, H, nH * hd, (conv + din) if mh else 0))
+    g = nH // nKV
+    gc = max(c for c in range(1, 17) if g % c == 0)  # query heads per grouped KV op (aux[11:8] holds gc-1)
+    S, T = b.alloc(gc * pad_to(ctx, 16)), b.alloc(max(F, ctx, H, nH * hd, (conv + din) if mh else 0))
+    NP = b.alloc(48)                                 # VNORM param blocks [1/n, eps] for n = H, hd, din
     if mh:   # Mamba scratch: in_proj output [z | xBC | dt], conv window, per-head vectors, output
         IP, CS, CW, XC = b.alloc(din + conv + mh), b.alloc((dconv - 1) * conv), b.alloc(conv), b.alloc(conv)
-        DT, DA, AT, UU, Y = b.alloc(mh), b.alloc(mh), b.alloc(mh), b.alloc(mhd), b.alloc(din)
+        DTA, AT, Y = b.alloc(2 * mh), b.alloc(mh), b.alloc(din)
+        DT, DA = DTA, DTA + mh
     ROPE = {t: b.alloc(2 * hd) for t in o_rope}
     G, U, s = b.alloc(F), b.alloc(F), b.alloc(16)
     RL, TK, MO = (b.alloc(d['E']), b.alloc(2 * d['topk']), b.alloc(H)) if d['E'] else (None, None, None)
-    ONES = b.alloc(F) if d['act'] != 'silu' else None
     LOGITS = b.alloc(V if not lm_argmax else 2)
 
-    def rmsnorm(x, y, off, n=H, inv=C_INV_H, load=True):
-        if load:
+    def rmsnorm(x, y, off, n=H, pblk=0, rows=1):   # VNORM; pblk 0/1/2 = params for n = H / hd / din
+        if off is not None:
             b.loadrow(FP32, NW, off, n)
-        b.v(Op.VMUL, T, x, x, n=n)
-        b.v(Op.VSUM, s, T, n=n)
-        b.v(Op.VSCALE, s, s, C + inv)
-        b.v(Op.VADD, s, s, C + C_EPS)
-        b.v(Op.VRSQRT, s, s)
-        b.v(Op.VSCALE, y, x, s, n=n)
-        b.v(Op.VMUL, y, y, NW, n=n)
+        par = NP + 16 * pblk
+        assert par % 16 == 0 and par // 16 < 1 << 14
+        b.emit(Op.VNORM, a=y, b=x, c=NW, imm=n | (par // 16) << 18, aux=rows)
 
-    def head_norm(base, heads, off):   # one norm-weight load, applied to every head in place
-        b.loadrow(FP32, NW, off, hd)
-        for h in range(heads):
-            rmsnorm(base + h * hd, base + h * hd, None, n=hd, inv=C_INV_HD, load=False)
+    def head_norm(base, heads, off):   # Qwen3 / Gemma 3 q/k norm: one VNORM over all heads
+        rmsnorm(base, base, off, n=hd, pblk=1, rows=heads)
 
-    def rope(x, R):
-        b.v(Op.VGATHER, T, x, C + C_PERM, n=hd)
-        b.v(Op.VMUL, T, T, R + hd, n=hd)
-        b.v(Op.VMUL, x, x, R, n=hd)
-        b.v(Op.VADD, x, x, T, n=hd)
+    def rope(x, R, rows):
+        b.emit(Op.VROPE, a=x, b=R, imm=hd, aux=rows)
 
-    def softmax(x, n, nreg=0, scale=True):
-        dyn = dict(n=n, nreg=nreg)
-        if scale:
-            b.v(Op.VSCALE, x, x, C + C_ATT, **dyn)
-        b.v(Op.VMAX, s + 1, x, **dyn)
-        b.v(Op.VSCALE, s + 1, s + 1, C + C_NEG1)
-        b.v(Op.VBCAST, T, s + 1, **dyn)
-        b.v(Op.VADD, x, x, T, **dyn)
-        b.v(Op.VEXP, x, x, **dyn)
-        b.v(Op.VSUM, s + 2, x, **dyn)
-        b.v(Op.VRECIP, s + 2, s + 2)
-        b.v(Op.VSCALE, x, x, s + 2, **dyn)
+    def softmax(x, n, nreg=0, scale=True, rows=1):
+        b.emit(Op.VSOFTMAX, a=x, b=x, c=C + C_ATT, imm=n, ra=nreg, aux=rows, flags=1 if scale else 0)
 
     def residual(src):   # X += res_mult * src
         if d['res_mult'] != 1:
             b.v(Op.VSCALE, src, src, C + C_RES, n=H)
         b.v(Op.VADD, X, X, src, n=H)
 
-    def ffn(y, x, offs, Fn, rb=R_W, flags=0):   # y (+)= down(act(gate x) * up x)
+    def ffn(y, x, offs, Fn, rb=None, flags=0):   # y (+)= down(act(gate x) * up x)
         b.gemv(wfmt, G, x, offs[0], Fn, H, rb=rb)
         b.gemv(wfmt, U, x, offs[1], Fn, H, rb=rb)
-        if d['act'] == 'silu':
-            b.v(Op.VSIGMOID, T, G, n=Fn)
-            b.v(Op.VMUL, T, T, G, n=Fn)
-        else:
-            gelu_tanh(T, G, Fn)
-        b.v(Op.VMUL, T, T, U, n=Fn)
+        b.v(Op.VSWIGLU if d['act'] == 'silu' else Op.VGEGLU, T, G, U, n=Fn)
         b.gemv(wfmt, y, T, offs[2], H, Fn, rb=rb, flags=flags)
 
     def moe(y, x, w):   # y = sum_j p_j expert_{idx_j}(x); routing and expert choice run entirely on chip
@@ -219,31 +208,21 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
         b.gemv(W16, RL, x, w['router'], d['E'], H)
         b.v(Op.VTOPK, TK, RL, n=d['E'], aux=k)           # TK[0:k] logits, TK[k:2k] expert ids
         softmax(TK, k, scale=False)                       # Granite: softmax over the k picked logits
+        rbase, off0 = b.seg(w['experts'][0])             # expert block may sit past 2 GB
+        rel = tuple(o - (w['experts'][0] - off0) for o in w['experts'])
         for j in range(k):
             b.emit(Op.LDS, ra=R_EXP, a=TK + k + j)
             b.emit(Op.MUL, ra=R_EXP, rb=R_EXP, c=R_ESTRIDE)
-            b.emit(Op.ADD, ra=R_EXP, rb=R_EXP, c=R_W)
+            b.emit(Op.ADD, ra=R_EXP, rb=R_EXP, c=rbase)
             dst = y if j == 0 else AO
-            ffn(dst, x, w['experts'], w['Fe'], rb=R_EXP)
+            ffn(dst, x, rel, w['Fe'], rb=R_EXP)
             b.v(Op.VSCALE, dst, dst, TK + j, n=H)
             if j:
                 b.v(Op.VADD, y, y, AO, n=H)
 
-    def gelu_tanh(y, x, F=F):   # 0.5 x (1 + tanh(sqrt(2/pi) (x + 0.044715 x^3)))
-        b.v(Op.VMUL, y, x, x, n=F)
-        b.v(Op.VMUL, y, y, x, n=F)
-        b.v(Op.VSCALE, y, y, C + C_GC, n=F)
-        b.v(Op.VADD, y, y, x, n=F)
-        b.v(Op.VSCALE, y, y, C + C_GS, n=F)
-        b.v(Op.VTANH, y, y, n=F)
-        b.v(Op.VADD, y, y, ONES, n=F)
-        b.v(Op.VMUL, y, y, x, n=F)
-        b.v(Op.VSCALE, y, y, C + C_HALF, n=F)
-
     # ---- per-token program
     b.loadrow(FP32, C, o_const, len(consts))
-    if ONES is not None:
-        b.v(Op.VBCAST, ONES, C + C_ONE, n=F)
+    b.loadrow(FP32, NP, o_np, 48)
     b.li(6, emb_rb); b.emit(Op.MUL, ra=5, rb=R_TOK, c=6); b.emit(Op.ADD, ra=5, rb=5, c=R_W)
     b.loadrow(W8, X, o_emb, H, rb=5)
     if d['emb_mult'] != 1:
@@ -287,18 +266,17 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
             head_norm(Q, nH, w['qn'])
             head_norm(K, nKV, w['kn'])
         R = None if d['nope'] else ROPE[d['types'][l]]
-        for h in range(nH if R else 0):
-            rope(Q + h * hd, R)
+        if R:
+            rope(Q, R, nH)
+            rope(K, R, nKV)
         for kh in range(nKV):
-            if R:
-                rope(K + kh * hd, R)
             b.emit(Op.KVSTORE, b=K + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 0))
             b.emit(Op.KVSTORE, b=Vv + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 1))
-        for h in range(nH):   # shortcut: one KVDOT per query head re-reads K for GQA groups; add grouping if KV-bound
-            kh = h // (nH // nKV)
-            b.emit(Op.KVDOT, a=S, b=Q + h * hd, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 0))
-            softmax(S, n, nreg)
-            b.emit(Op.KVAXPY, a=ATT + h * hd, b=S, c=n, ra=nreg, aux=hd // QK, rb=R_KV, imm=kv_off(l, kh, 1))
+        for h0 in range(0, nH, gc):   # grouped GQA: one K/V read serves gc query heads
+            kh, aux = h0 // g, hd // QK | (gc - 1) << 8
+            b.emit(Op.KVDOT, a=S, b=Q + h0 * hd, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 0))
+            softmax(S, n, nreg, rows=gc)
+            b.emit(Op.KVAXPY, a=ATT + h0 * hd, b=S, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 1))
 
     def mamba(l, w):   # Mamba-2 decode step; writes the mixer output (before out_proj) to Y
         z, xbc, dtr = IP, IP + din, IP + din + conv
@@ -327,18 +305,14 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
         b.v(Op.VMUL, DA, DT, AT, n=mh)
         b.v(Op.VEXP, DA, DA, n=mh)
         shape = (N // 16) << 8 | (mhd // 16)
-        for h in range(mh):   # S_h = dA_h S_h + (dt_h x_h) B^T ;  y_h = S_h C
-            g = h // (mh // d['G'])
-            b.v(Op.VSCALE, UU, x + h * mhd, DT + h, n=mhd)
-            b.emit(Op.STUPD, a=DA + h, b=UU, c=B + g * N, aux=shape, rb=R_KV, imm=ssm_off(l, h))
-            b.emit(Op.STDOT, a=Y + h * mhd, b=Cm + g * N, aux=shape, rb=R_KV, imm=ssm_off(l, h))
+        assert mh < 256 and Cm == B + N
+        b.li(14, DTA)   # STSCAN: all heads in one pass over the state; dt | dA at R14
+        b.emit(Op.STSCAN, a=Y, b=x, c=B, ra=14, flags=mh, aux=shape, rb=R_KV, imm=ssm_off(l, 0))
         b.loadrow(FP32, CW, w['Dx'], din)                # + D * x (D repeated per head at compile time)
         b.v(Op.VMUL, T, x, CW, n=din)
         b.v(Op.VADD, Y, Y, T, n=din)
-        b.v(Op.VSIGMOID, T, z, n=din)                   # gated RMSNorm: norm(y * silu(z))
-        b.v(Op.VMUL, T, T, z, n=din)
-        b.v(Op.VMUL, Y, Y, T, n=din)
-        rmsnorm(Y, Y, w['mnorm'], n=din, inv=C_INV_DIN)
+        b.v(Op.VSWIGLU, Y, z, Y, n=din)                 # gated RMSNorm: norm(silu(z) * y)
+        rmsnorm(Y, Y, w['mnorm'], n=din, pblk=2)
         b.gemv(wfmt, AO, Y, w['out'], H, din)
 
     for l, w in enumerate(lay):
@@ -353,6 +327,9 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True):
         dense = (w.get('g'), w.get('u'), w.get('dn'))
         if 'router' in w:
             moe(MO, XN, w)
+            if 'g' in w:   # Granite 4.0-H: experts + always-on shared MLP, summed
+                ffn(AO, XN, dense, F)
+                b.v(Op.VADD, MO, MO, AO, n=H)
             residual(MO)
         elif 'pff' in w:
             ffn(AO, XN, dense, F)

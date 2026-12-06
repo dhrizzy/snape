@@ -114,18 +114,32 @@ class Machine:
             if op == Op.GEMV:
                 self._gemv(i, fmt, R(i.ra) + i.c, i.aux * QK, addr)
             elif op in (Op.KVDOT, Op.KVAXPY):
-                n, hd = R(i.ra) + i.c, i.aux * QK
+                # v0.3 grouped GQA: one K/V row read serves g query heads; head h's scores/probs at h * pad16(n)
+                n, hd, g = R(i.ra) + i.c, (i.aux & 0xFF) * QK, ((i.aux >> 8) & 15) + 1
+                ns = pad_to(n, 16)
                 q, d = kv_unpack(self.mem.read(addr, n * kv_stride(hd)), n, hd)
                 if op == Op.KVDOT:
-                    qx, dx = quant_a8(sp[i.b:i.b + hd])
-                    sp[i.a:i.a + n] = dot_q(q, d, qx, dx)
-                else:   # shortcut: Python loop over positions, slow beyond a few thousand rows; vectorise when needed
+                    for h in range(g):
+                        qx, dx = quant_a8(sp[i.b + h * hd:i.b + (h + 1) * hd])
+                        sp[i.a + h * ns:i.a + h * ns + n] = dot_q(q, d, qx, dx)
+                else:   # positions folded in order, per head
                     v = (q.astype(F32) * d[..., None]).reshape(n, hd)
-                    p = sp[i.b:i.b + n].copy()
-                    acc = np.zeros(hd, F32)
+                    P = np.stack([sp[i.b + h * ns:i.b + h * ns + n] for h in range(g)])   # [g, n]
+                    acc = np.zeros((g, hd), F32)
                     for j in range(n):
-                        acc = acc + p[j] * v[j]
-                    sp[i.a:i.a + hd] = acc
+                        acc = acc + P[:, j, None] * v[j]
+                    sp[i.a:i.a + g * hd] = acc.reshape(-1)
+            elif op == Op.STSCAN:   # = per head: VSCALE u=x_h*dt_h; STUPD; STDOT (same roundings, one state pass)
+                rows, cols, heads = (i.aux & 0xFF) * 16, (i.aux >> 8) * 16, i.flags
+                dtp = R(i.ra)
+                B, Cv = sp[i.c:i.c + cols].copy(), sp[i.c + cols:i.c + 2 * cols].copy()
+                for h in range(heads):
+                    sa = addr + h * rows * cols * 4
+                    S = self.mem.read(sa, rows * cols * 4).view('<f4').astype(F32).reshape(rows, cols)
+                    u = sp[i.b + h * rows:i.b + (h + 1) * rows] * sp[dtp + h]
+                    S = sp[dtp + heads + h] * S + u[:, None] * B[None, :]
+                    self.mem.write(sa, S.astype('<f4').view(np.uint8))
+                    sp[i.a + h * rows:i.a + (h + 1) * rows] = lane_reduce_rows(S * Cv)
             elif op == Op.KVSTORE:
                 self.mem.write(addr, kv_pack(sp[i.b:i.b + i.aux * QK]))
             elif op == Op.LOADROW:
@@ -153,8 +167,8 @@ class Machine:
                     sp[i.a:i.a + cols] = acc
                 else:                # y[i] = S[i, :] . x with the VPU's 16-lane reduction order per row
                     sp[i.a:i.a + rows] = lane_reduce_rows(S * sp[i.b:i.b + cols])
-            elif op >= Op.VADD:
-                self._vpu(i, op, R(i.ra) + i.imm)
+            elif op >= Op.VADD:   # VPU count = imm[17:0] + R[ra]; v0.3 macros use imm[31:18] as a param address
+                self._vpu(i, op, R(i.ra) + (i.imm & 0x3FFFF))
             elif op == Op.LI:
                 self._set(i.ra, sx)
             elif op == Op.ADDI:
@@ -220,6 +234,41 @@ class Machine:
         else:
             sp[i.a:i.a + rows] = y
 
+    def _macro(self, i, op, n):
+        """ISA v0.3 fused, row-batched VPU ops. Each is defined as exactly the micro-op sequence it replaces
+        (same IEEE roundings, same order), so a v0.3 program is bit-identical to its v0.2 expansion."""
+        sp, one = self.sp, F32(1)
+        rows = max(i.aux, 1)
+        if op == Op.VNORM:       # VMUL, VSUM, VSCALE 1/n, VADD eps, VRSQRT, VSCALE, VMUL w   (rows contiguous)
+            par = (i.imm >> 18) * 16
+            inv, eps, w = sp[par], sp[par + 1], sp[i.c:i.c + n].copy()
+            for r in range(rows):
+                x = sp[i.b + r * n:i.b + (r + 1) * n].copy()
+                s = one / np.sqrt(lane_reduce(x * x, np.add, F32(0)) * inv + eps)
+                sp[i.a + r * n:i.a + (r + 1) * n] = (x * s) * w
+        elif op == Op.VSOFTMAX:  # [VSCALE c], VMAX, VSCALE -1, VBCAST, VADD, VEXP, VSUM, VRECIP, VSCALE
+            st = pad_to(n, 16)   # row stride = pad16(n), matching grouped KVDOT/KVAXPY
+            for r in range(rows):
+                x = sp[i.b + r * st:i.b + r * st + n].copy()
+                if i.flags & 1:
+                    x = x * sp[i.c]
+                x = np.exp(x + lane_reduce(x, np.maximum, F32(-np.inf)) * F32(-1))
+                sp[i.a + r * st:i.a + r * st + n] = x * (one / lane_reduce(x, np.add, F32(0)))
+        elif op == Op.VROPE:     # VGATHER rotate-half, VMUL sin, VMUL cos, VADD   (in place at a, table at b)
+            half, cos, sin = n // 2, sp[i.b:i.b + n].copy(), sp[i.b + n:i.b + 2 * n].copy()
+            for r in range(rows):
+                x = sp[i.a + r * n:i.a + (r + 1) * n].copy()
+                sp[i.a + r * n:i.a + (r + 1) * n] = x * cos + np.r_[x[half:], x[:half]] * sin
+        elif op == Op.VSWIGLU:   # VSIGMOID, VMUL g, VMUL u
+            g = sp[i.b:i.b + n].copy()
+            sp[i.a:i.a + n] = (one / (one + np.exp(-g)) * g) * sp[i.c:i.c + n]
+        elif op == Op.VGEGLU:    # the 9-op tanh-GELU sequence, then VMUL u
+            x = sp[i.b:i.b + n].copy()
+            y = np.tanh((x * x * x * F32(0.044715) + x) * F32(np.sqrt(2 / np.pi)))
+            sp[i.a:i.a + n] = (((y + one) * x) * F32(0.5)) * sp[i.c:i.c + n]
+        else:
+            raise NotImplementedError(op.name)
+
     def _vpu(self, i, op, n):
         sp = self.sp
         s0 = sp[i.b:i.b + n].copy()
@@ -244,6 +293,8 @@ class Machine:
         }
         if op in res:
             sp[i.a:i.a + n] = res[op]()
+        elif op >= Op.VNORM:
+            self._macro(i, op, n)
         elif op == Op.VSUM:
             sp[i.a] = lane_reduce(s0, np.add, F32(0))
         elif op == Op.VMAX:

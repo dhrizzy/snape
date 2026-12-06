@@ -17,6 +17,16 @@ Per-op meaning of the fields:
   scalar   R[ra] = f(R[rb], R[c & 15], sext(imm));  LDS/STS use scratch word a
   LOOP     R[ra] -= 1; if R[ra] != 0: pc = imm        BNZ: if R[ra] != 0: pc = imm
 Counts are "static part + register", so a count can depend on POS (R1) without self-modifying code.
+
+v0.3 (fused, row-batched; each = the exact micro-op sequence it replaces, so results are bit-identical):
+  KVDOT/KVAXPY  aux[7:0] = hd/32, aux[11:8] = g-1: one K/V read serves g query heads (GQA); head h's
+                scores/probs live at y/p + h * pad16(n)
+  VNORM    y=a x=b w=c n=imm[17:0]+R[ra] rows=aux; param words [1/n, eps] at imm[31:18]*16   (RMSNorm)
+  VSOFTMAX y=a x=b n=imm[17:0]+R[ra] rows=aux, row stride pad16(n); flags bit0: scale by word c first
+  VROPE    x=a (in place) table=b ([cos | sin, rotate-half sign folded]) n=hd rows=aux
+  VSWIGLU  y=a g=b u=c n        y = silu(g) * u          VGEGLU  y = gelu_tanh(g) * u
+  STSCAN   y=a x=b B|C=c heads=flags, dt at R[ra], dA at R[ra]+heads; per head: u = x_h*dt_h,
+           S_h = dA_h S_h + u B^T, y_h = S_h C  (one read + one write of the state; shape in aux as STDOT)
 """
 from dataclasses import dataclass, fields
 from enum import IntEnum
@@ -30,7 +40,8 @@ class Op(IntEnum):
     NOP = 0x00; HALT = 0x01; WAIT = 0x02; MARK = 0x03; LOOP = 0x04; BNZ = 0x05
     LI = 0x08; ADDI = 0x09; ADD = 0x0A; MUL = 0x0B; SHL = 0x0C; ANDI = 0x0D; MINI = 0x0E; LDS = 0x0F; STS = 0x10
     GEMV = 0x20; KVDOT = 0x21; KVAXPY = 0x22; KVSTORE = 0x23; STDOT = 0x24; STUPD = 0x25; LOADROW = 0x26
-    STOREROW = 0x27
+    STOREROW = 0x27; STSCAN = 0x28
+    VNORM = 0x50; VSOFTMAX = 0x51; VROPE = 0x52; VSWIGLU = 0x53; VGEGLU = 0x54     # v0.3 fused, row-batched
     VADD = 0x40; VMUL = 0x41; VSCALE = 0x42; VEXP = 0x43; VSIGMOID = 0x44; VTANH = 0x45; VSOFTPLUS = 0x46
     VCLAMP = 0x47; VSUM = 0x48; VMAX = 0x49; VRSQRT = 0x4A; VRECIP = 0x4B; VTOPK = 0x4C; VGATHER = 0x4D
     VMOV = 0x4E; VBCAST = 0x4F
