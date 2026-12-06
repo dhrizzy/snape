@@ -151,8 +151,10 @@ attention length `1 + POS` needs no self-modifying code. Writes to R0 are droppe
 `bcast` (scalar → vector). `scale` takes its scalar from a scratchpad word. `topk` writes indices (as integers) and
 values (ties → lower index first). Reductions (`sum`, `max`): lane l folds elements i ≡ l (mod 16) in order, then a
 pairwise tree over the 16 lanes. `rsqrt` = IEEE `sqrt` then IEEE divide; `recip` = IEEE divide.
-Transcendentals use a fixed range-reduction + polynomial algorithm, mirrored bit-exactly by the reference
-**[OPEN]**; until it is defined the reference uses numpy float32 (may differ from RTL in the last ulp).
+Transcendentals (v1, decided): fixed sequences of FP32 RNE operations defined in `compiler/potionmaster/smath.py`
+(exp: Cody-Waite reduction + degree-6 Horner + two-step 2^n scaling; log: m in [sqrt(1/2), sqrt(2)), atanh series;
+sigmoid = 1/(1+exp(-x)); tanh = sign*(1-2/(exp(2|x|)+1)), x below 2^-12 returns x; softplus with x>20 -> x, x<-15 -> exp(x)).
+Reference and RTL are bit-identical by construction. Measured: exp <= 2.9 ulp, log <= 2.3 ulp.
 
 ### 6.3 Scalar / control ops
 `LI, ADDI, ADD, MUL, SHL, ANDI, MINI` on 16 × 64-bit registers (ANDI/MINI added in v0.2 for ring-buffer

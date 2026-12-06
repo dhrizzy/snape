@@ -7,6 +7,7 @@ import numpy as np
 
 from .formats import (F32, QK, W4, W8, W16, cdiv, pad_to, row_bytes, unpack_rows, quant_a8, quant_a16, dot_q,
                       dot_w16, kv_stride, kv_pack, kv_unpack)
+from . import smath
 from .isa import Op, ACC, ARGMAX, SCALE, decode, sext32
 
 SP_WORDS = 1 << 18               # 1 MB scratchpad of F32 words
@@ -258,7 +259,7 @@ class Machine:
                 x = sp[i.b + r * st:i.b + r * st + n].copy()
                 if i.flags & 1:
                     x = x * sp[i.c]
-                x = np.exp(x + lane_reduce(x, np.maximum, F32(-np.inf)) * F32(-1))
+                x = smath.exp(x + lane_reduce(x, np.maximum, F32(-np.inf)) * F32(-1))
                 sp[i.a + r * st:i.a + r * st + n] = x * (one / lane_reduce(x, np.add, F32(0)))
         elif op == Op.VROPE:     # VGATHER rotate-half, VMUL sin, VMUL cos, VADD   (in place at a, table at b)
             half, cos, sin = n // 2, sp[i.b:i.b + n].copy(), sp[i.b + n:i.b + 2 * n].copy()
@@ -267,10 +268,10 @@ class Machine:
                 sp[i.a + r * n:i.a + (r + 1) * n] = x * cos + np.r_[x[half:], x[:half]] * sin
         elif op == Op.VSWIGLU:   # VSIGMOID, VMUL g, VMUL u
             g = sp[i.b:i.b + n].copy()
-            sp[i.a:i.a + n] = (one / (one + np.exp(-g)) * g) * sp[i.c:i.c + n]
+            sp[i.a:i.a + n] = (smath.sigmoid(g) * g) * sp[i.c:i.c + n]
         elif op == Op.VGEGLU:    # the 9-op tanh-GELU sequence, then VMUL u
             x = sp[i.b:i.b + n].copy()
-            y = np.tanh((x * x * x * F32(0.044715) + x) * F32(np.sqrt(2 / np.pi)))
+            y = smath.tanh((x * x * x * F32(0.044715) + x) * F32(np.sqrt(2 / np.pi)))
             sp[i.a:i.a + n] = (((y + one) * x) * F32(0.5)) * sp[i.c:i.c + n]
         else:
             raise NotImplementedError(op.name)
@@ -280,16 +281,15 @@ class Machine:
         s0 = sp[i.b:i.b + n].copy()
         s1 = sp[i.c:i.c + n]
         one = F32(1)
-        # shortcut: exp/sigmoid/tanh/softplus use numpy float32 until the VPU's fixed polynomial
-        # algorithm is defined (spec 6.2 [OPEN]); results may differ from the RTL in the last ulp.
+        # exp/sigmoid/tanh/softplus: Snape's own fixed FP32 op sequences (smath.py), so RTL matches bit for bit
         res = {
             Op.VADD: lambda: s0 + s1,
             Op.VMUL: lambda: s0 * s1,
             Op.VSCALE: lambda: s0 * sp[i.c],
-            Op.VEXP: lambda: np.exp(s0),
-            Op.VSIGMOID: lambda: one / (one + np.exp(-s0)),
-            Op.VTANH: lambda: np.tanh(s0),
-            Op.VSOFTPLUS: lambda: np.logaddexp(F32(0), s0),
+            Op.VEXP: lambda: smath.exp(s0),
+            Op.VSIGMOID: lambda: smath.sigmoid(s0),
+            Op.VTANH: lambda: smath.tanh(s0),
+            Op.VSOFTPLUS: lambda: smath.softplus(s0),
             Op.VCLAMP: lambda: np.minimum(np.maximum(s0, sp[i.c]), sp[i.c + 1]),
             Op.VRSQRT: lambda: one / np.sqrt(s0),     # two IEEE roundings: sqrt, then divide
             Op.VRECIP: lambda: one / s0,
