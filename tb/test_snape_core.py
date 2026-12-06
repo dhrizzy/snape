@@ -95,7 +95,7 @@ def test_snape_core(argmax=False):
     from cocotb_tools.runner import get_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     _, hexfile = build(argmax)
-    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'a16_quant.sv',
+    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'a16_quant.sv',
             'mac_block_dot.sv', 'stream_lane.sv', 'stream_engine.sv', 'vpu_core.sv', 'kv_unit.sv', 'snape_core.sv']
     runner = get_runner('icarus')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs] + [ROOT / 'tb' / 'snape_top.sv'], hdl_toplevel='snape_top',
