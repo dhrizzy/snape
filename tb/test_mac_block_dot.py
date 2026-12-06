@@ -1,77 +1,93 @@
-"""cocotb test: mac_block_dot vs a Python reference of the GGML Q4_0 x Q8_0 integer block dot.
+"""cocotb test: mac_block_dot (W4/W8 x A16) vs the Potionmaster reference block dot, bit-exact.
 Run: python tb/test_mac_block_dot.py   (needs env.ps1 tools on PATH)
 """
 import random
+import sys
 from collections import deque
 from pathlib import Path
 
+import numpy as np
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import RisingEdge
+from cocotb.triggers import RisingEdge, ReadOnly, NextTimeStep
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'compiler'))
+from potionmaster.formats import W4, W8, unpack_rows   # noqa: E402  (the reference's own unpacker)
 
 LATENCY = 2
 
 
-def ref_block_dot(wbytes, xq):
-    """GGML packing: byte j low nibble -> element j, high nibble -> element j+16; value = q - 8."""
-    w = [0] * 32
-    for j, b in enumerate(wbytes):
-        w[j], w[j + 16] = (b & 0xF) - 8, (b >> 4) - 8
-    return sum(a * b for a, b in zip(w, xq))
+def ref_block_dot(fmt, wbytes, xq):
+    """Unpack exactly as the reference machine does (one 32-block of a row), then the exact integer dot."""
+    if fmt == W4:   # a 144-byte super-block holds 8 blocks; place ours as block 0, scales irrelevant here
+        sb = np.zeros(144, np.uint8); sb[:16] = wbytes
+        q = unpack_rows(W4, sb, 1, 256)[0][0, 0]
+    else:
+        sb = np.zeros(272, np.uint8); sb[:32] = wbytes
+        q = unpack_rows(W8, sb, 1, 256)[0][0, 0]
+    return int(np.dot(q.astype(np.int64), np.asarray(xq, np.int64)))
 
 
-def pack(wbytes, xq):
-    return (int.from_bytes(bytes(wbytes), "little"),
-            int.from_bytes(bytes(v & 0xFF for v in xq), "little"))
+def pack(fmt, wbytes, xq):
+    return (int.from_bytes(bytes(wbytes), 'little'),
+            int.from_bytes(np.asarray(xq, '<i2').tobytes(), 'little'))
 
 
 def vectors(rng, n):
-    edge = [([0x00] * 16, [-127] * 32),   # all weights -8, x = -127: max positive
-            ([0x00] * 16, [127] * 32),    # max negative
-            ([0xFF] * 16, [127] * 32),    # all weights +7
-            ([0x88] * 16, [rng.randint(-127, 127) for _ in range(32)])]  # all weights 0
-    return edge + [([rng.randrange(256) for _ in range(16)], [rng.randint(-127, 127) for _ in range(32)])
-                   for _ in range(n)]
+    a = 32767
+    edge = [(W4, [0x00] * 16, [-a] * 32),               # all W4 weights -8, x = -max: max positive
+            (W4, [0xFF] * 16, [a] * 32),                # all +7
+            (W4, [0x88] * 16, [rng.randint(-a, a) for _ in range(32)]),   # all-zero weights
+            (W8, [0x81] * 32, [-a] * 32),               # -127 x -32767: largest W8 positive
+            (W8, [0x81] * 32, [a] * 32),                # largest W8 negative
+            (W8, [0x7F] * 32, [a] * 32)]
+    rand = [(fmt, [rng.randrange(256) for _ in range(16 if fmt == W4 else 32)],
+             [rng.randint(-a, a) for _ in range(32)]) for fmt in (W4, W8) for _ in range(n // 2)]
+    rng.shuffle(rand)
+    return edge + rand
 
 
 @cocotb.test()
 async def random_and_edge_blocks(dut):
-    cocotb.start_soon(Clock(dut.clk, 4, unit="ns").start())
-    dut.rst_n.value = 0; dut.in_valid.value = 0
-    await RisingEdge(dut.clk); await RisingEdge(dut.clk)
+    cocotb.start_soon(Clock(dut.clk, 4, unit='ns').start())
+    dut.rst_n.value = 0
+    dut.in_valid.value = 0
+    await RisingEdge(dut.clk)
+    await RisingEdge(dut.clk)
     dut.rst_n.value = 1
 
     rng, expected, checked = random.Random(1), deque(), 0
-    stim = vectors(rng, 2000)
+    stim = vectors(rng, 3000)
     for i in range(len(stim) + LATENCY + 1):
         if i < len(stim):
-            w, x = stim[i]
-            dut.w_q4.value, dut.x_q8.value = pack(w, x)
+            fmt, wb, x = stim[i]
+            dut.w_fmt.value = int(fmt == W8)
+            dut.w.value, dut.x.value = pack(fmt, wb, x)
             valid = rng.random() < 0.9 or i == 0   # bubbles exercise the valid pipe
             dut.in_valid.value = int(valid)
-            if valid: expected.append(ref_block_dot(w, x))
+            if valid:
+                expected.append(ref_block_dot(fmt, wb, x))
         else:
             dut.in_valid.value = 0
         await RisingEdge(dut.clk)
-        await cocotb.triggers.ReadOnly()
+        await ReadOnly()
         if dut.out_valid.value:
-            got = dut.sum.value.to_signed()
-            want = expected.popleft()
-            assert got == want, f"block {checked}: got {got}, want {want}"
+            got, want = dut.sum.value.to_signed(), expected.popleft()
+            assert got == want, f'block {checked}: got {got}, want {want}'
             checked += 1
-        await cocotb.triggers.NextTimeStep()
-    assert not expected and checked > 1500, f"checked {checked}, left {len(expected)}"
-    dut._log.info(f"{checked} blocks matched the reference exactly")
+        await NextTimeStep()
+    assert not expected and checked > 2500, f'checked {checked}, left {len(expected)}'
+    dut._log.info(f'{checked} blocks (W4 and W8 x A16) matched the reference exactly')
 
 
 def test_mac_block_dot():
     from cocotb_tools.runner import get_runner
-    root = Path(__file__).resolve().parent.parent
-    runner = get_runner("icarus")
-    runner.build(sources=[root / "rtl" / "mac_block_dot.sv"], hdl_toplevel="mac_block_dot",
-                 build_dir=root / "build" / "mac_block_dot", timescale=("1ns", "1ps"), always=True)
-    runner.test(hdl_toplevel="mac_block_dot", test_module="test_mac_block_dot", test_dir=Path(__file__).parent)
+    runner = get_runner('icarus')
+    runner.build(sources=[ROOT / 'rtl' / 'mac_block_dot.sv'], hdl_toplevel='mac_block_dot',
+                 build_dir=ROOT / 'build' / 'mac_block_dot', timescale=('1ns', '1ps'), always=True)
+    runner.test(hdl_toplevel='mac_block_dot', test_module='test_mac_block_dot', test_dir=Path(__file__).parent)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     test_mac_block_dot()
