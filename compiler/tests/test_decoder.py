@@ -198,3 +198,18 @@ def test_tiny_decoder_logits_and_greedy(cfg, extra):
         want.append(t)
     assert gen == want
     assert [i for i, _ in gm.trace[:3]] == [0, 1, 2]                 # MARK per layer boundary
+
+
+def test_bf16_kv_cache_tracks_float_closer():
+    """KV format option: BF16 K/V must also match the float model (it has no block-scale outliers)."""
+    from potionmaster.formats import W16
+    W = random_weights(CFG, qk_norm=True)
+    tokens = [17, 404, 999, 3, 512, 77]
+    img = compile_decoder(CFG, W, CTX, lm_argmax=False, kv_fmt=W16)
+    m, out = Machine(img), []
+    for pos, t in enumerate(tokens):
+        m.run(t, pos)
+        out.append(m.sp[img.meta['logits']:img.meta['logits'] + CFG['vocab_size']].astype(np.float64))
+    ref = float_logits(CFG, W, tokens)
+    cos = [(a @ b) / np.linalg.norm(a) / np.linalg.norm(b) for a, b in zip(out, ref)]
+    assert min(cos) > 0.9999, cos

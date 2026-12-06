@@ -46,6 +46,7 @@ def main():
     ap.add_argument('--ctx', type=int, default=4096)
     ap.add_argument('--pos', default='0,1023,4095')
     ap.add_argument('--overlap', action='store_true', help='stream engine and VPU run concurrently')
+    ap.add_argument('--kv8', action='store_true', help='8-bit KV cache instead of the BF16 default')
     ap.add_argument('--decoupled', action='store_true', help='run-ahead stream engine (prefetch all static fetches)')
     ap.add_argument('--sync-us', default='', help='chip only: comma list of per-layer sync+overhead times (us)')
     a = ap.parse_args()
@@ -58,7 +59,7 @@ def main():
     for m in a.models:
         try:
             cfg = load_config(m)
-            img = compile_model(cfg.to_dict(), shapes(cfg), a.ctx, wfmt=W4, dry=True)
+            img = compile_model(cfg.to_dict(), shapes(cfg), a.ctx, wfmt=W4, dry=True, kv_fmt=0 if a.kv8 else 2)
         except Exception as e:   # unsupported family: say so and continue
             print(f'{Path(m).stem:<22} skipped: {type(e).__name__}: {str(e)[:90]}')
             continue

@@ -80,6 +80,11 @@ row stride padded to 16 B. Sliding-window layers use a ring buffer of `window` r
 v0.2 decision (provisional until the Phase 3 KV bandwidth measurement): scales **inline**, row =
 `hd` int8 | `hd/32` FP16 | pad to 16 B (hd 64 → 80 B, 128 → 144 B, 256 → 272 B). `KVSTORE` quantises with the A8
 rule and rounds `d` to FP16 (round to nearest even).
+**v1 decision (measured): BF16 is the default KV format.** The KV ops carry the format in flags[3:2] (0 = KV8,
+W16 = BF16; K and V can differ). 8-bit blocks have a precision ceiling on outlier-heavy keys (Qwen3-0.6B logit cosine
+0.998 even with exact KV smoothing and calibration; BF16 0.99997-0.99999). After grouped GQA, KV reads are only
+2-8% of chip time, so BF16 costs 2-6% tokens/s. KV8 + `hbprince.smooth_kv` stays available for KV-bandwidth-starved
+targets (ZCU102 at long context). BF16 KVDOT uses the F32 query and the W16 beat-tree dot order.
 
 ### 4.4 Recurrent state (PL DDR)
 Mamba-2 / DeltaNet state is F32 in PL DDR (Granite-4.0-H-1B state is several MB per layer, too big for BRAM).

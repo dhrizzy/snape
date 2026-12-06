@@ -84,10 +84,12 @@ def rope_table(hd, theta, ctx, p=None):
     return np.concatenate([np.cos(ang), sin], axis=1).astype(F32)
 
 
-def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=False):
+def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=False, kv_stats=None, kv_fmt=W16):
+    """kv_fmt: W16 = BF16 K/V (default: no block-scale outliers, ~exact attention; ~1.9x KV bytes, a few % of chip
+    time thanks to grouped GQA). 0 = KV8 (int8 + fp16 scale per 32, + KV smoothing) for KV-bandwidth-starved targets."""
     d = dims(cfg)
     if kv_smooth and not dry:   # exact reparameterisation that conditions K/V for KV8 (hbprince.smooth_kv)
-        W = smooth_kv(W, d, gemma=d['gemma'])
+        W = smooth_kv(W, d, gemma=d['gemma'], stats=kv_stats)
     H, L, nH, nKV, hd, F, V, win = (d[k] for k in ('H', 'L', 'nH', 'nKV', 'hd', 'F', 'V', 'win'))
     assert H % QK == 0 and F % QK == 0 and hd % QK == 0 and nH % nKV == 0
     assert d['act'] in ('silu', 'gelu_pytorch_tanh'), d['act']
@@ -156,7 +158,7 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
                 mnorm=b.table(W[mm + 'norm.weight']))
     o_norm = b.table(nw(W['model.norm.weight']))
     o_lm = b.matrix(wfmt, W.get('lm_head.weight', emb))
-    kvs = kv_stride(hd)
+    kvs = kv_stride(hd, kv_fmt)
     rows = [win if ring and t == 'sliding_attention' else ctx if t in ATTN else 0 for t in d['types']]
     # PL DDR per layer: attention -> K/V rows; Mamba -> (dconv-1) F32 conv-state rows + mh F32 [mhd x N] states
     ssm_bytes = (dconv - 1) * row_bytes(FP32, conv) + mh * mhd * N * 4 if mh else 0
@@ -288,13 +290,15 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
             rope(Q, R, nH)
             rope(K, R, nKV)
         for kh in range(nKV):
-            b.emit(Op.KVSTORE, b=K + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 0))
-            b.emit(Op.KVSTORE, b=Vv + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 1))
+            b.emit(Op.KVSTORE, b=K + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 0), flags=kv_fmt << 2)
+            b.emit(Op.KVSTORE, b=Vv + kh * hd, aux=hd // QK, rb=row_reg, imm=kv_off(l, kh, 1), flags=kv_fmt << 2)
         for h0 in range(0, nH, gc):   # grouped GQA: one K/V read serves gc query heads
             kh, aux = h0 // g, hd // QK | (gc - 1) << 8
-            b.emit(Op.KVDOT, a=S, b=Q + h0 * hd, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 0))
+            b.emit(Op.KVDOT, a=S, b=Q + h0 * hd, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 0),
+                   flags=kv_fmt << 2)
             softmax(S, n, nreg, rows=gc)
-            b.emit(Op.KVAXPY, a=ATT + h0 * hd, b=S, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 1))
+            b.emit(Op.KVAXPY, a=ATT + h0 * hd, b=S, c=n, ra=nreg, aux=aux, rb=R_KV, imm=kv_off(l, kh, 1),
+                   flags=kv_fmt << 2)
 
     def mamba(l, w):   # Mamba-2 decode step; writes the mixer output (before out_proj) to Y
         z, xbc, dtr = IP, IP + din, IP + din + conv

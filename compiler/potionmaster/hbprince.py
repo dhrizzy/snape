@@ -2,7 +2,7 @@
 and packs them into the DDR layouts of docs/spec.md section 4. Runs once per model, never on the chip."""
 import numpy as np
 
-from .formats import F32, QK, SB, W4, W8, W16, FP32, cdiv, pad_to, round_half_away, row_bytes
+from .formats import F32, QK, SB, W4, W8, W16, FP32, cdiv, pad_to, round_half_away, row_bytes, to_bf16
 
 
 def quant_w(fmt, w):
@@ -21,9 +21,6 @@ def quant_w(fmt, w):
     return q, d.astype(np.float16)
 
 
-def to_bf16(w):
-    u = np.ascontiguousarray(w, F32).view(np.uint32).astype(np.uint64)
-    return ((u + 0x7FFF + ((u >> 16) & 1)) >> 16).astype('<u2')   # round to nearest even
 
 
 def fake_quant(fmt, w):
@@ -73,7 +70,7 @@ def pack_matrix(fmt, w):
     return out.reshape(-1)
 
 
-def smooth_kv(W, d, gemma=False):
+def smooth_kv(W, d, gemma=False, stats=None):
     """KV conditioning, folded into the weights so it costs nothing at runtime.
 
     KV8 keeps one scale per 32 values, so a few large K/V channels wipe out the precision of their whole block
@@ -82,6 +79,8 @@ def smooth_kv(W, d, gemma=False):
     the rotation; the trick stays exact. With q/k-norm (Qwen3, Gemma 3) the K magnitude comes from the k_norm
     weight, so the F32 norm weights are rescaled; otherwise q_proj/k_proj rows are (GGML block scales absorb
     whole-row scaling, so 4-bit weights are unaffected).
+    stats (optional calibration): {layer: (kmax [nKV, hd], vmax [nKV, hd])}, the per-channel peak |K| (after k_norm,
+    before RoPE) and |V| seen on calibration text. When given, they replace the weight-norm proxies.
     Returns a new weight dict that is mathematically the same model."""
     W = dict(W)
     hd, nH, nKV, half = d['hd'], d['nH'], d['nKV'], d['hd'] // 2
@@ -94,13 +93,15 @@ def smooth_kv(W, d, gemma=False):
         p = f'model.layers.{l}.self_attn.'
         if p + 'k_proj.weight' not in W:
             continue
-        if p + 'k_norm.weight' in W:
-            s = norm1(pair(np.abs(eff(W[p + 'k_norm.weight'].astype(np.float64)))))
+        kst, vst = stats[l] if stats and l in stats else (None, None)
+        if p + 'k_norm.weight' in W:   # the norm weight is shared by all KV heads: one scale per channel
+            m = kst.max(axis=0) if kst is not None else np.abs(eff(W[p + 'k_norm.weight'].astype(np.float64)))
+            s = norm1(pair(m))
             W[p + 'k_norm.weight'] = uneff(eff(W[p + 'k_norm.weight'].astype(np.float64)) / s).astype(F32)
             W[p + 'q_norm.weight'] = uneff(eff(W[p + 'q_norm.weight'].astype(np.float64)) * s).astype(F32)
         else:
             wk = W[p + 'k_proj.weight'].astype(np.float64).reshape(nKV, hd, -1)
-            s = norm1(pair(np.linalg.norm(wk, axis=2)))                             # [nKV, hd]
+            s = norm1(pair(kst if kst is not None else np.linalg.norm(wk, axis=2)))  # [nKV, hd]
             W[p + 'k_proj.weight'] = (wk / s[..., None]).reshape(nKV * hd, -1).astype(F32)
             wq = W[p + 'q_proj.weight'].astype(np.float64).reshape(nH, hd, -1)
             W[p + 'q_proj.weight'] = (wq * np.repeat(s, g, 0)[..., None]).reshape(nH * hd, -1).astype(F32)
@@ -108,7 +109,7 @@ def smooth_kv(W, d, gemma=False):
         # one VPU multiply per layer (table returned below). Folding s_v into o_proj instead would scale columns,
         # mixing scales inside each 32-weight block and breaking 4-bit weights (tiny-model cosine 0.9999 -> 0.995).
         wv = W[p + 'v_proj.weight'].astype(np.float64).reshape(nKV, hd, -1)
-        sv = norm1(np.linalg.norm(wv, axis=2))                                      # no RoPE on V: no pairing
+        sv = norm1(vst if vst is not None else np.linalg.norm(wv, axis=2))           # no RoPE on V: no pairing
         W[p + 'v_proj.weight'] = (wv / sv[..., None]).reshape(nKV * hd, -1).astype(F32)
         W[p + 'snape.v_unscale'] = np.repeat(sv, g, 0).reshape(-1).astype(F32)     # [nH * hd]
     return W

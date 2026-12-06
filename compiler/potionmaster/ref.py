@@ -117,13 +117,17 @@ class Machine:
                 # v0.3 grouped GQA: one K/V row read serves g query heads; head h's scores/probs at h * pad16(n)
                 n, hd, g = R(i.ra) + i.c, (i.aux & 0xFF) * QK, ((i.aux >> 8) & 15) + 1
                 ns = pad_to(n, 16)
-                q, d = kv_unpack(self.mem.read(addr, n * kv_stride(hd)), n, hd)
+                kv = kv_unpack(self.mem.read(addr, n * kv_stride(hd, fmt)), n, hd, fmt)
                 if op == Op.KVDOT:
                     for h in range(g):
-                        qx, dx = quant_a8(sp[i.b + h * hd:i.b + (h + 1) * hd])
-                        sp[i.a + h * ns:i.a + h * ns + n] = dot_q(q, d, qx, dx)
+                        qh = sp[i.b + h * hd:i.b + (h + 1) * hd]
+                        if fmt == W16:   # BF16 keys: F32 query, beat-tree dot like a W16 GEMV
+                            sp[i.a + h * ns:i.a + h * ns + n] = dot_w16(kv, qh.copy())
+                        else:
+                            qx, dx = quant_a8(qh)
+                            sp[i.a + h * ns:i.a + h * ns + n] = dot_q(kv[0], kv[1], qx, dx)
                 else:   # positions folded in order, per head
-                    v = (q.astype(F32) * d[..., None]).reshape(n, hd)
+                    v = kv if fmt == W16 else (kv[0].astype(F32) * kv[1][..., None]).reshape(n, hd)
                     P = np.stack([sp[i.b + h * ns:i.b + h * ns + n] for h in range(g)])   # [g, n]
                     acc = np.zeros((g, hd), F32)
                     for j in range(n):
@@ -141,7 +145,7 @@ class Machine:
                     self.mem.write(sa, S.astype('<f4').view(np.uint8))
                     sp[i.a + h * rows:i.a + (h + 1) * rows] = lane_reduce_rows(S * Cv)
             elif op == Op.KVSTORE:
-                self.mem.write(addr, kv_pack(sp[i.b:i.b + i.aux * QK]))
+                self.mem.write(addr, kv_pack(sp[i.b:i.b + (i.aux & 0xFF) * QK], fmt))
             elif op == Op.LOADROW:
                 n = R(i.ra) + i.c
                 raw = self.mem.read(addr, row_bytes(fmt, n))

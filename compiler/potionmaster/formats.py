@@ -100,21 +100,32 @@ def dot_w16(w, x):
     return acc
 
 
-def kv_stride(hd):
-    """KV row (spec 4.3): hd int8 values, then hd/32 fp16 scales inline, padded to a beat."""
-    return pad_to(hd + hd // 16, BEAT)
+def to_bf16(w):
+    u = np.ascontiguousarray(w, F32).view(np.uint32).astype(np.uint64)
+    return ((u + 0x7FFF + ((u >> 16) & 1)) >> 16).astype('<u2')   # round to nearest even
 
 
-def kv_pack(x):
-    q, d = quant_a8(x)
-    raw = np.concatenate([q.view(np.uint8).reshape(-1), d.astype('<f2').view(np.uint8)])
-    out = np.zeros(kv_stride(len(x)), np.uint8)
+def kv_stride(hd, fmt=0):
+    """KV row (spec 4.3). fmt 0 = KV8: hd int8 values, then hd/32 fp16 scales inline; fmt W16 = BF16 values.
+    Padded to a beat. The KV ops carry fmt in flags[3:2]; K and V may use different formats."""
+    return pad_to(hd * 2 if fmt == W16 else hd + hd // 16, BEAT)
+
+
+def kv_pack(x, fmt=0):
+    raw = to_bf16(x).view(np.uint8) if fmt == W16 else None
+    if raw is None:
+        q, d = quant_a8(x)
+        raw = np.concatenate([q.view(np.uint8).reshape(-1), d.astype('<f2').view(np.uint8)])
+    out = np.zeros(kv_stride(len(x), fmt), np.uint8)
     out[:len(raw)] = raw
     return out
 
 
-def kv_unpack(buf, n, hd):
-    b = np.asarray(buf, np.uint8)[: n * kv_stride(hd)].reshape(n, -1)
+def kv_unpack(buf, n, hd, fmt=0):
+    """KV8 -> (q int8 [n, nb, 32], d f32 [n, nb]);  BF16 -> f32 [n, hd]."""
+    b = np.asarray(buf, np.uint8)[: n * kv_stride(hd, fmt)].reshape(n, -1)
+    if fmt == W16:
+        return (b[:, :2 * hd].copy().view('<u2').astype(np.uint32) << 16).view(F32)
     q = b[:, :hd].view(np.int8).reshape(n, hd // QK, QK)
     d = b[:, hd: hd + hd // 16].copy().view('<f2').astype(F32)
     return q, d

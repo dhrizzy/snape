@@ -95,7 +95,7 @@ def token_cycles(image, hw, pos, prog=None):
         elif op in (Op.KVDOT, Op.KVAXPY):
             n, hd, g = R(i.ra) + i.c, (i.aux & 0xFF) * QK, ((i.aux >> 8) & 15) + 1
             ns = cdiv(n, 16) * 16
-            cyc = n * kv_stride(hd) / (hw.kv_bw / f)          # one K/V read for all g heads
+            cyc = n * kv_stride(hd, fmt) / (hw.kv_bw / f)          # one K/V read for all g heads
             reads = [(i.b, g * hd if op == Op.KVDOT else g * ns)]
             writes = [(i.a, g * ns if op == Op.KVDOT else g * hd)]
             cls = 'KV read'
@@ -104,7 +104,7 @@ def token_cycles(image, hw, pos, prog=None):
             cyc = heads * rows * cols * 4 * 2 / (hw.kv_bw / f)
             reads, writes, cls = [(i.b, heads * rows), (i.c, 2 * cols)], [(i.a, heads * rows)], 'SSM state'
         elif op == Op.KVSTORE:
-            cyc = kv_stride(i.aux * QK) / (hw.kv_bw / f)
+            cyc = kv_stride((i.aux & 0xFF) * QK, fmt) / (hw.kv_bw / f)
             reads, cls = [(i.b, i.aux * QK)], 'KV write'
         elif op in (Op.STDOT, Op.STUPD):
             rows, cols = (i.aux & 0xFF) * 16, (i.aux >> 8) * 16
