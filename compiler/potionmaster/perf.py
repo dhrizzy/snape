@@ -15,6 +15,7 @@ import numpy as np
 from .formats import QK, cdiv, row_bytes, kv_stride, W4, W8, W16, FP32
 from .isa import Op, decode, sext32
 from .build import KV_BASE
+R_EXP = 11   # decoder.R_EXP: expert base register (data-dependent address)
 
 MASK64 = (1 << 64) - 1
 PAGE = 256
@@ -34,6 +35,9 @@ class HW:
     issue: int = 1             # sequencer cycles per instruction
     prefetch: bool = True      # back-to-back stream ops hide the next one's DRAM latency
     overlap: bool = False      # stream engine and VPU run concurrently (scoreboard)
+    decoupled: bool = False    # run-ahead stream engine: every address not computed from data (all weights, KV,
+                               # state) is prefetched into staging SRAM; only data-dependent fetches (MoE experts,
+                               # known after top-k) pay DRAM latency, once per routing decision (k experts in parallel)
     layer_sync_s: float = 0.0  # seconds charged at each layer MARK (multi-die all-reduce + layer overhead)
 
 
@@ -41,7 +45,7 @@ ZCU102 = HW('ZCU102 (250 MHz, PS DDR 16 GB/s x0.85, PL DDR 4.8 GB/s x0.8)', f_hz
             kv_bw=4.8e9 * 0.8, mac_bpc=64, vpu_lanes=16, vpu_lat=12, mem_lat=150)
 CHIP = HW('Snape chip (1 GHz, 8 dies x 16 TB/s x0.8, conservative)', f_hz=1e9, w_bw=128e12 * 0.8,
           kv_bw=128e12 * 0.8, mac_bpc=128e12 / 1e9, vpu_lanes=4096, vpu_lat=12, mem_lat=60,
-          layer_sync_s=(2 * 0.25 + 0.10) * 1e-6)
+          layer_sync_s=2 * 0.25e-6)   # 2 all-reduces/layer; mpu_fit's +0.10 us "layer overhead" is now modelled per op
 
 UNIT = {}
 for o in Op:
@@ -67,7 +71,7 @@ def token_cycles(image, hw, pos, prog=None):
     unit_free = {'S': 0.0, 'V': 0.0, 'C': 0.0}
     wr = np.zeros(1 << 18 >> 8, np.float64)      # page -> time its last write completes
     rd = np.zeros_like(wr)                       # page -> time its last read completes
-    t_issue, last_stream_end = 0.0, -1.0
+    t_issue, last_stream_end, routing_pending = 0.0, -1.0, False
     busy = {}
     pc = 0
     f = hw.f_hz
@@ -81,7 +85,7 @@ def token_cycles(image, hw, pos, prog=None):
         u = UNIT[op]
         reads, writes, cyc, cls = [], [], 0.0, op.name
         if op == Op.GEMV:
-            rows, cols = R(i.ra) + i.c, i.aux * QK
+            rows, cols = (i.c if i.flags & 16 else R(i.ra) + i.c), i.aux * QK   # flags 16 = SCALE (ra = word addr)
             nbytes = rows * row_bytes(fmt, cols)
             cyc = max(nbytes / (hw.w_bw / f), nbytes / hw.mac_bpc) + cols / hw.vpu_lanes
             reads, writes = [(i.b, cols)], [(i.a, 2 if i.flags & 2 else rows)]
@@ -162,12 +166,22 @@ def token_cycles(image, hw, pos, prog=None):
             ready = max(ready, wr[pages(rg)].max())
         for rg in writes:
             ready = max(ready, wr[pages(rg)].max(), rd[pages(rg)].max())
+        if op == Op.VTOPK:
+            routing_pending = True
         if u == 'S':
-            if not (hw.prefetch and abs(unit_free['S'] - ready) < 1 and last_stream_end >= 0):
+            if hw.decoupled:
+                if i.rb == R_EXP and routing_pending:   # first fetch after routing: all k experts in flight
+                    cyc += hw.mem_lat
+                    routing_pending = False
+            elif not (hw.prefetch and abs(unit_free['S'] - ready) < 1 and last_stream_end >= 0):
                 cyc += hw.mem_lat                    # DRAM latency not hidden by a back-to-back stream
-        start = max(ready, unit_free[u]) if hw.overlap else max(ready, *unit_free.values())
+        barrier = cls == 'layer sync'   # a die-to-die all-reduce: nothing proceeds until it completes
+        start = max(ready, unit_free[u]) if hw.overlap and not barrier else max(ready, *unit_free.values())
         end = start + cyc
         unit_free[u] = end
+        if barrier:
+            unit_free = dict.fromkeys(unit_free, end)
+            wr[:] = np.maximum(wr, end)
         if u == 'S':
             last_stream_end = end
         for rg in reads:

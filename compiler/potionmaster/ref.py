@@ -7,7 +7,7 @@ import numpy as np
 
 from .formats import (F32, QK, W4, W8, W16, cdiv, pad_to, row_bytes, unpack_rows, quant_a8, dot_q,
                       dot_w16, kv_stride, kv_pack, kv_unpack)
-from .isa import Op, ACC, ARGMAX, decode, sext32
+from .isa import Op, ACC, ARGMAX, SCALE, decode, sext32
 
 SP_WORDS = 1 << 18               # 1 MB scratchpad of F32 words
 MASK64 = (1 << 64) - 1
@@ -111,8 +111,8 @@ class Machine:
         addr = R(i.rb) + i.imm
         sx = sext32(i.imm)
         with np.errstate(over='ignore', divide='ignore', invalid='ignore'):
-            if op == Op.GEMV:
-                self._gemv(i, fmt, R(i.ra) + i.c, i.aux * QK, addr)
+            if op == Op.GEMV:   # with SCALE, ra names the scale word's register, so rows = c only
+                self._gemv(i, fmt, i.c if i.flags & SCALE else R(i.ra) + i.c, i.aux * QK, addr)
             elif op in (Op.KVDOT, Op.KVAXPY):
                 # v0.3 grouped GQA: one K/V row read serves g query heads; head h's scores/probs at h * pad16(n)
                 n, hd, g = R(i.ra) + i.c, (i.aux & 0xFF) * QK, ((i.aux >> 8) & 15) + 1
@@ -229,6 +229,8 @@ class Machine:
             k = int(np.argmax(y))
             sp[i.a], sp[i.a + 1] = y[k], F32(k)
             self.next_token = k
+        elif i.flags & SCALE:   # v0.3: y += p * (W x), p = word at R[ra] (= VSCALE then VADD, same roundings)
+            sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y * sp[self.R(i.ra)]
         elif i.flags & ACC:
             sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y
         else:

@@ -46,9 +46,15 @@ def main():
     ap.add_argument('--ctx', type=int, default=4096)
     ap.add_argument('--pos', default='0,1023,4095')
     ap.add_argument('--overlap', action='store_true', help='stream engine and VPU run concurrently')
+    ap.add_argument('--decoupled', action='store_true', help='run-ahead stream engine (prefetch all static fetches)')
+    ap.add_argument('--sync-us', default='', help='chip only: comma list of per-layer sync+overhead times (us)')
     a = ap.parse_args()
     pos = [int(p) for p in a.pos.split(',')]
-    hws = [replace(h, overlap=a.overlap) for h in (ZCU102, CHIP)]
+    hws = [replace(h, overlap=a.overlap, decoupled=a.decoupled) for h in (ZCU102, CHIP)]
+    if a.sync_us:   # sensitivity sweep: chip variants with different per-layer sync cost
+        hws = [replace(CHIP, overlap=a.overlap, decoupled=a.decoupled, layer_sync_s=float(s) * 1e-6,
+                       name=f'chip, sync {s} us/layer')
+               for s in a.sync_us.split(',')]
     for m in a.models:
         try:
             cfg = load_config(m)

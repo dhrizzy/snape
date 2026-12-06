@@ -34,6 +34,7 @@ from enum import IntEnum
 LAYOUT = {'op': (120, 8), 'flags': (112, 8), 'aux': (96, 16), 'imm': (64, 32),
           'a': (46, 18), 'b': (28, 18), 'c': (10, 18), 'ra': (6, 4), 'rb': (2, 4)}
 ACC, ARGMAX = 1, 2               # GEMV flag bits; flags[3:2] = format (formats.W4..FP32)
+SCALE = 16                       # GEMV v0.3: y += word[R[ra]] * (W x)  (MoE expert combine); rows = c
 
 
 class Op(IntEnum):

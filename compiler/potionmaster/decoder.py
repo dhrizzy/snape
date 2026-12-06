@@ -16,14 +16,15 @@ import numpy as np
 from .build import Builder, R_POS, R_TOK, R_W, R_KV
 from .formats import F32, QK, W4, W8, W16, FP32, pad_to, row_bytes, kv_stride
 from .hbprince import smooth_kv
-from .isa import Op, ACC, ARGMAX
+from .isa import Op, ACC, ARGMAX, SCALE
 
 # constant-table slots; RoPE gather indices start at C_PERM
-(C_NEG1, C_EPS, C_INV_H, C_ATT, C_INV_HD, C_EMB, C_GC, C_GS, C_HALF, C_ONE, C_RES, C_LOGIT, C_INV_DIN,
- C_PERM) = range(14)
+(C_NEG1, C_EPS, C_INV_H, C_ATT, C_INV_HD, C_EMB, C_GC, C_GS, C_HALF, C_ONE, C_RES, C_LOGIT, C_INV_DIN, C_ZERO,
+ C_PERM) = range(15)
 ATTN = ('full_attention', 'sliding_attention')
 R_KVROW, R_RING, R_NWIN = 8, 9, 10        # this position's KV row offset; ring row offset; window length
 R_EXP, R_ESTRIDE = 11, 12                 # chosen expert's base address; bytes per expert
+R_PW = 14                                 # routing-weight address (also STSCAN's dt pointer: both reload it before use)
 
 
 def dims(cfg):
@@ -40,7 +41,7 @@ def dims(cfg):
     nope = cfg.get('position_embedding_type') == 'nope'   # Granite 4.0-H: attention layers have no RoPE
     for t in ({} if nope else set(types) & set(ATTN)):   # rope_parameters is flat or keyed by layer type
         p = rp.get(t, rp) if isinstance(rp.get(t), dict) else rp
-        if p.get('rope_type', 'default') not in ('default', 'llama3'):
+        if p.get('rope_type', 'default') not in ('default', 'llama3', 'linear'):
             raise NotImplementedError(f"rope_type {p['rope_type']!r} (scaled RoPE) not supported yet")
         theta[t], rope[t] = p.get('rope_theta', cfg.get('rope_theta', 10000.0)), p
     win = cfg.get('sliding_window') if 'sliding_attention' in types else None
@@ -67,6 +68,8 @@ def mamba_dims(cfg, types):
 def rope_table(hd, theta, ctx, p=None):
     """Row per position: [cos (hd) | sin with the rotate-half sign folded in (hd)]. p: HF rope parameters."""
     inv = 1.0 / theta ** (np.arange(0, hd, 2) / hd)
+    if p and p.get('rope_type') == 'linear':   # HF _compute_linear_scaling_rope_parameters
+        inv = inv / p['factor']
     if p and p.get('rope_type') == 'llama3':   # HF _compute_llama3_parameters
         fac, lo, hi, old = p['factor'], p['low_freq_factor'], p['high_freq_factor'], p['original_max_position_embeddings']
         wl = 2 * np.pi / inv
@@ -98,7 +101,7 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
     mh = d['mh']
     din, conv, dconv, mhd, N = (d.get(k, 1) for k in ('din', 'conv', 'dconv', 'mhd', 'N'))
     consts = np.r_[-1.0, d['eps'], 1.0 / H, d['att_scale'], 1.0 / hd, d['emb_mult'], 0.044715, np.sqrt(2 / np.pi),
-                   0.5, 1.0, d['res_mult'], 1.0 / d['logit_div'], 1.0 / din, perm].astype(F32)
+                   0.5, 1.0, d['res_mult'], 1.0 / d['logit_div'], 1.0 / din, 0.0, perm].astype(F32)
     o_const = b.table(consts)
     npar = np.zeros(48, F32)
     npar[[0, 1, 16, 17, 32, 33]] = [1.0 / H, d['eps'], 1.0 / hd, d['eps'], 1.0 / din, d['eps']]
@@ -118,10 +121,13 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
                     for k, n in names.items() if p + n + '.weight' in W})
         if p + 'self_attn.snape.v_unscale' in W:   # KV smoothing: per-channel scale that undoes V / s_v
             lay[-1]['vs'] = b.table(W[p + 'self_attn.snape.v_unscale'])
-        moe = p + 'block_sparse_moe.'
-        # Granite MoE, checkpoint names or transformers >= 5 in-memory names; gate_up = [gate | up] per expert
-        rk = next((moe + k for k in ('router.layer.weight', 'router.weight') if moe + k in W), None)
+        # MoE: Granite (block_sparse_moe.router[.layer]) or Qwen3-MoE (mlp.gate + mlp.experts), checkpoint or
+        # transformers >= 5 in-memory names; gate_up = [gate | up] per expert. Qwen3's softmax-all -> top-k ->
+        # renormalise equals a softmax over the k picked logits, i.e. the same on-chip sequence as Granite.
+        moe = p + ('mlp.' if p + 'mlp.experts.gate_up_proj' in W else 'block_sparse_moe.')
+        rk = next((moe + k for k in ('router.layer.weight', 'router.weight', 'gate.weight') if moe + k in W), None)
         if rk:
+            assert cfg.get('norm_topk_prob', True), 'shortcut: un-renormalised top-k routing not supported yet'
             new = moe + 'experts.gate_up_proj' in W
             gu = W[moe + ('experts.gate_up_proj' if new else 'input_linear.weight')]
             dn = W[moe + ('experts.down_proj' if new else 'output_linear.weight')]
@@ -210,15 +216,17 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=True, dry=Fa
         softmax(TK, k, scale=False)                       # Granite: softmax over the k picked logits
         rbase, off0 = b.seg(w['experts'][0])             # expert block may sit past 2 GB
         rel = tuple(o - (w['experts'][0] - off0) for o in w['experts'])
+        b.v(Op.VSCALE, y, x, C + C_ZERO, n=H)             # y = 0 (x * 0.0); experts accumulate into it
         for j in range(k):
             b.emit(Op.LDS, ra=R_EXP, a=TK + k + j)
             b.emit(Op.MUL, ra=R_EXP, rb=R_EXP, c=R_ESTRIDE)
             b.emit(Op.ADD, ra=R_EXP, rb=R_EXP, c=rbase)
-            dst = y if j == 0 else AO
-            ffn(dst, x, rel, w['Fe'], rb=R_EXP)
-            b.v(Op.VSCALE, dst, dst, TK + j, n=H)
-            if j:
-                b.v(Op.VADD, y, y, AO, n=H)
+            b.li(R_PW, TK + j)                            # this expert's routing weight
+            b.gemv(wfmt, G, x, rel[0], w['Fe'], H, rb=R_EXP)
+            b.gemv(wfmt, U, x, rel[1], w['Fe'], H, rb=R_EXP)
+            b.v(Op.VSWIGLU if d['act'] == 'silu' else Op.VGEGLU, T, G, U, n=w['Fe'])
+            b.emit(Op.GEMV, flags=SCALE | wfmt << 2, aux=w['Fe'] // QK, imm=rel[2], a=y, b=T, c=H, ra=R_PW,
+                   rb=R_EXP)                              # y += p_j * down(.)
 
     # ---- per-token program
     b.loadrow(FP32, C, o_const, len(consts))
