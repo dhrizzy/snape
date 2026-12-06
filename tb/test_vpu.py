@@ -24,13 +24,15 @@ A, B, C, P = 0, 1024, 2048, 3072   # dst, src0, src1/weights/tables, params
 
 def instr(rng):
     op = rng.choice([Op.VADD, Op.VMUL, Op.VSCALE, Op.VMOV, Op.VBCAST, Op.VEXP, Op.VSIGMOID, Op.VRECIP, Op.VRSQRT,
-                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE, Op.VTANH, Op.VGEGLU])
+                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE, Op.VTANH, Op.VGEGLU, Op.VTOPK])
     if op == Op.VNORM:
         rows, n = rng.randint(1, 3), rng.choice([32, 48, 64, 100])
         return Instr(op, a=A, b=B, c=C, imm=n | (P // 16) << 18, aux=rows)
     if op == Op.VSOFTMAX:
         rows, n = rng.randint(1, 3), rng.randint(1, 70)
         return Instr(op, a=A if rng.random() < 0.5 else B, b=B, c=C, imm=n, aux=rows, flags=rng.randint(0, 1))
+    if op == Op.VTOPK:
+        return Instr(op, a=A, b=B, imm=rng.randint(2, 128), aux=rng.randint(1, 8))
     if op == Op.VROPE:
         return Instr(op, a=B, b=C, imm=rng.choice([32, 64, 128]), aux=rng.randint(1, 3))
     return Instr(op, a=A if rng.random() < 0.7 else B, b=B, c=C, imm=rng.randint(1, 200))
@@ -44,7 +46,9 @@ def fill(rng, op):
         sp[B:B + 400] = np.abs(sp[B:B + 400])
     sp[P], sp[P + 1] = F32(1 / rng.choice([32, 48, 64, 100])), F32(1e-5)
     if rng.random() < 0.2:
-        sp[B:B + 8] = 0                                # zeros (signed-zero handling in reductions)
+        sp[B:B + 8] = 0
+    if op == Op.VTOPK and rng.random() < 0.5:   # duplicate values: ties must resolve to the lower index
+        sp[B:B + 128] = np.round(sp[B:B + 128])                                # zeros (signed-zero handling in reductions)
     return sp
 
 
@@ -97,7 +101,7 @@ async def random_vpu_ops(dut):
 def test_vpu():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'smath_exp.sv', 'smath_tanh.sv', 'vpu_core.sv')
+    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'vpu_core.sv')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='vpu_core', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'vpu', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='vpu_core', test_module='test_vpu', test_dir=Path(__file__).parent)

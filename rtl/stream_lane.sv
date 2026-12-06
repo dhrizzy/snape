@@ -13,9 +13,10 @@ module stream_lane #(parameter int MAXB = 1024) (
     input  logic [$clog2(MAXB)-1:0] x_addr,
     input  logic [511:0]  x_q,
     input  logic [31:0]   x_d,
+    input  logic [1023:0] x_f,            // the same 32-block as raw fp32 (W16 rows use x unquantised)
     // per-GEMV configuration
-    input  logic          w_fmt,          // 0 = W4, 1 = W8
-    input  logic [15:0]   nsb,            // super-blocks per row
+    input  logic [1:0]    w_fmt,          // 0 = W4, 1 = W8, 2 = W16 (BF16 rows, raw fp32 x)
+    input  logic [15:0]   nsb,            // super-blocks per row (W4/W8); W16: beats per row
     // weight beats of this lane's row-set
     input  logic          beat_valid,
     input  logic [127:0]  beat,
@@ -26,7 +27,8 @@ module stream_lane #(parameter int MAXB = 1024) (
     localparam int AW = $clog2(MAXB);
     logic [511:0] xq [MAXB];
     logic [31:0]  xd [MAXB];
-    always_ff @(posedge clk) if (x_we) begin xq[x_addr] <= x_q; xd[x_addr] <= x_d; end
+    logic [1023:0] xf [MAXB];
+    always_ff @(posedge clk) if (x_we) begin xq[x_addr] <= x_q; xd[x_addr] <= x_d; xf[x_addr] <= x_f; end
 
     // ---- data phase: beats -> MAC
     logic [4:0]   bi;                     // beat index inside the super-block
@@ -43,17 +45,18 @@ module stream_lane #(parameter int MAXB = 1024) (
     logic         chain, have_scales;
     logic [3:0]   ck;                     // chain step
     logic [31:0]  acc;
-    wire  [4:0]   ndata = w_fmt ? 5'd16 : 5'd8;
+    wire          w8 = w_fmt == 2'd1, w16 = w_fmt == 2'd2;
+    wire  [4:0]   ndata = w8 ? 5'd16 : 5'd8;
     wire          is_scale = bi == ndata;
-    wire  [2:0]   kblk = w_fmt ? 3'(bi >> 1) : 3'(bi);
+    wire  [2:0]   kblk = w8 ? 3'(bi >> 1) : 3'(bi);
 
-    assign beat_ready = !chain && !have_scales;
+    assign beat_ready = w16 || (!chain && !have_scales);
     assign blk = AW'({sb, 3'b000} + kblk);
     always_comb begin
-        mac_v = beat_valid && beat_ready && !is_scale && (!w_fmt || bi[0]);
-        mac_w = w_fmt ? {beat, lo} : {128'd0, beat};
+        mac_v = !w16 && beat_valid && beat_ready && !is_scale && (!w8 || bi[0]);
+        mac_w = w8 ? {beat, lo} : {128'd0, beat};
     end
-    mac_block_dot mac (.clk, .rst_n, .in_valid(mac_v), .w_fmt, .w(mac_w), .x(xq[blk]), .out_valid(mac_ov),
+    mac_block_dot mac (.clk, .rst_n, .in_valid(mac_v), .w_fmt(w8), .w(mac_w), .x(xq[blk]), .out_valid(mac_ov),
                        .sum(mac_sum));
 
     // ---- chain: acc += f32(sum_k) * (f32(d_k) * dx_k), k = 0..7
@@ -66,8 +69,25 @@ module stream_lane #(parameter int MAXB = 1024) (
     fp32_mul      m2 (.a(sfk), .b(scl), .y(term));
     fp32_add      a1 (.a(acc), .b(term), .y(acc_next));
 
+
+    // ---- W16: beat t holds elements 8t..8t+7; acc += ((p0+p1)+(p2+p3)) + ((p4+p5)+(p6+p7))
+    logic [15:0]  wt;                     // beat index within the row
+    logic [31:0]  wp [8], wl1 [4], wl2 [2], wsum, wacc_next;
+    wire  [1023:0] xfb = xf[AW'(wt >> 2)];
+    for (genvar e = 0; e < 8; e++) begin : w16p
+        fp32_mul m (.a({beat[16*e +: 16], 16'd0}), .b(xfb[32 * (8 * wt[1:0] + e) +: 32]), .y(wp[e]));
+    end
+    for (genvar e = 0; e < 4; e++) begin : w16a
+        fp32_add a (.a(wp[2*e]), .b(wp[2*e+1]), .y(wl1[e]));
+    end
+    fp32_add w2a (.a(wl1[0]), .b(wl1[1]), .y(wl2[0]));
+    fp32_add w2b (.a(wl1[2]), .b(wl1[3]), .y(wl2[1]));
+    fp32_add w3  (.a(wl2[0]), .b(wl2[1]), .y(wsum));
+    fp32_add w4  (.a(acc), .b(wsum), .y(wacc_next));
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
+            wt <= 0;
             bi <= 0; sb <= 0; nsums <= 0; chain <= 0; have_scales <= 0; ck <= 0; acc <= 0; out_valid <= 0;
         end else begin
             out_valid <= 1'b0;
@@ -76,13 +96,17 @@ module stream_lane #(parameter int MAXB = 1024) (
                 sums[kq[1]] <= mac_sum;
                 nsums <= nsums + 4'd1;
             end
-            if (beat_valid && beat_ready) begin
+            if (w16 && beat_valid) begin                     // W16: accumulate every beat, row ends after nsb beats
+                if (wt == nsb - 16'd1) begin y <= wacc_next; out_valid <= 1'b1; acc <= 32'd0; wt <= 0; end
+                else begin acc <= wacc_next; wt <= wt + 16'd1; end
+            end
+            if (!w16 && beat_valid && beat_ready) begin
                 if (is_scale) begin
                     scales <= beat;
                     have_scales <= 1'b1;
                     bi <= 0;
                 end else begin
-                    if (w_fmt && !bi[0]) lo <= beat;
+                    if (w8 && !bi[0]) lo <= beat;
                     bi <= bi + 5'd1;
                 end
             end

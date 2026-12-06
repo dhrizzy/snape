@@ -54,6 +54,7 @@ async def lane0_matches_reference_gemv(dut):
             dut.x_we.value, dut.x_addr.value = 1, k
             dut.x_q.value = int.from_bytes(q[k].astype('<i2').tobytes(), 'little')
             dut.x_d.value = int(np.asarray(d[k], F32).view(np.uint32))
+            dut.x_f.value = 0
             await RisingEdge(dut.clk)
         dut.x_we.value = 0
         dut.w_fmt.value, dut.nsb.value = int(fmt == W8), nsb

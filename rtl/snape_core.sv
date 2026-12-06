@@ -14,6 +14,7 @@ module snape_core #(parameter int SPW = 16384) (
     input  logic [63:0]   pos, token,
     output logic          done,
     output logic [31:0]   next_token,
+    input  logic [31:0]   dbg_stop,            // debug: end the token after this many instructions (0 = off)
     // blocking beat port (same-cycle response): fetch, rows, KV
     output logic          mr_valid,
     output logic [39:0]   mr_addr,
@@ -35,12 +36,12 @@ module snape_core #(parameter int SPW = 16384) (
 );
     localparam logic [7:0] HALT = 8'h01, WAIT = 8'h02, MARK = 8'h03, LOOP = 8'h04, BNZ = 8'h05, NOP = 8'h00,
         LI = 8'h08, ADDI = 8'h09, ADD = 8'h0A, MUL = 8'h0B, SHL = 8'h0C, ANDI = 8'h0D, MINI = 8'h0E,
-        GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26;
-    localparam logic [7:0] F_ACC = 8'h01, F_ARGMAX = 8'h02;
+        GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26, LDS = 8'h0F;
+    localparam logic [7:0] F_ACC = 8'h01, F_ARGMAX = 8'h02, F_SCALE = 8'h10;
 
     // ---------------- registers and decode
     logic [63:0]  R [16];
-    logic [31:0]  pc;
+    logic [31:0]  pc, icount;
     logic [127:0] ins;
     wire  [7:0]   op    = ins[127:120];
     wire  [7:0]   flags = ins[119:112];
@@ -77,11 +78,13 @@ module snape_core #(parameter int SPW = 16384) (
     logic        se_go, se_done, se_xen, se_yv;
     logic [17:0] se_xaddr, se_yrow;
     logic [31:0] se_ydata, wb_sum;
-    stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt == 2'd1), .rows(18'(fc + 18'(rr(ra)))),
+    stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt), .rows((flags & F_SCALE) ? fc : 18'(fc + 18'(rr(ra)))),
         .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata_q),
         .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
         .y_valid(se_yv), .y_row(se_yrow), .y_data(se_ydata), .done(se_done));
-    fp32_add wa (.a(s_rdata), .b(se_ydata), .y(wb_sum));          // ACC: y = old + W x
+    logic [31:0] scale_w, wb_scaled;
+    fp32_mul wm (.a(se_ydata), .b(scale_w), .y(wb_scaled));        // SCALE: y = old + (W x) * p
+    fp32_add wa (.a(s_rdata), .b((flags & F_SCALE) ? wb_scaled : se_ydata), .y(wb_sum));   // ACC: y = old + W x
     logic [31:0] amax, idx_f;
     logic [17:0] aidx;
     logic        ahave;
@@ -129,13 +132,14 @@ module snape_core #(parameter int SPW = 16384) (
         mr_valid = 0; mr_addr = 0; mw_valid = 0; mw_addr = 0; mw_data = 0;
         case (st)
             IDLE:    s_we = h_we;
+            EXEC:    s_addr = (op == LDS) ? fa : 18'(rr(ra));   // LDS word / GEMV SCALE weight word
             FETCH:   begin mr_valid = 1; mr_addr = prog_base + 40'(pc) * 40'd16; end
             WAIT_SE: begin
                 if (se_xen) s_addr = fb + se_xaddr;            // x index -> scratch address
                 else if (se_yv) begin
                     s_addr  = fa + se_yrow;
                     s_we    = !(flags & F_ARGMAX);
-                    s_wdata = (flags & F_ACC) ? wb_sum : se_ydata;
+                    s_wdata = (flags & (F_ACC | F_SCALE)) ? wb_sum : se_ydata;
                 end
             end
             WAIT_KV: begin
@@ -154,6 +158,12 @@ module snape_core #(parameter int SPW = 16384) (
     end
     assign h_rdata = s_rdata;
 
+    function automatic logic [63:0] f2i(input logic [31:0] v);   // int(float32): truncate toward zero
+        logic [63:0] m;
+        if (v[30:23] < 8'd127) return 64'd0;
+        m = v[30:23] >= 8'd150 ? 64'({1'b1, v[22:0]}) << (v[30:23] - 8'd150) : 64'({1'b1, v[22:0]}) >> (8'd150 - v[30:23]);
+        return v[31] ? -m : m;
+    endfunction
     function automatic logic fgt(input logic [31:0] x, input logic [31:0] y);
         if (x[30:0] == 0 && y[30:0] == 0) return 1'b0;
         if (x[31] != y[31]) return !x[31];
@@ -173,9 +183,10 @@ module snape_core #(parameter int SPW = 16384) (
                 IDLE: if (start) begin
                     for (int k = 0; k < 16; k++) R[k] <= 64'd0;
                     R[1] <= pos; R[2] <= token; R[3] <= reg3; R[4] <= reg4;
-                    pc <= 0; st <= FETCH;
+                    pc <= 0; icount <= 0; st <= FETCH;
                 end
-                FETCH: begin ins <= mr_data; pc <= pc + 1; st <= EXEC; end
+                FETCH: if (dbg_stop != 0 && icount == dbg_stop) st <= FIN;
+                       else begin ins <= mr_data; pc <= pc + 1; icount <= icount + 1; st <= EXEC; end
                 EXEC: begin
                     st <= FETCH;
                     case (op)
@@ -190,7 +201,8 @@ module snape_core #(parameter int SPW = 16384) (
                         MINI: if (ra != 0) R[ra] <= (rr(rb) < sx) ? rr(rb) : sx;
                         LOOP: begin if (ra != 0) R[ra] <= rr(ra) - 1; if (rr(ra) - 1 != 0) pc <= imm; end
                         BNZ:  if (rr(ra) != 0) pc <= imm;
-                        GEMV: begin se_go <= 1; ahave <= 0; st <= WAIT_SE; end
+                        GEMV: begin se_go <= 1; ahave <= 0; scale_w <= s_rdata; st <= WAIT_SE; end
+                        LDS:  if (ra != 0) R[ra] <= f2i(s_rdata);
                         KVDOT, KVAXPY, KVSTORE: begin kv_go <= 1; st <= WAIT_KV; end
                         LOADROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_D; end
                         default: if (op >= 8'h40) begin vpu_go <= 1; st <= WAIT_VPU; end

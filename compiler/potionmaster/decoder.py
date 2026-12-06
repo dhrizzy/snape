@@ -368,5 +368,12 @@ def compile_decoder(cfg, W, ctx, wfmt=W4, lm_argmax=True, kv_smooth=None, dry=Fa
     if d['logit_div'] != 1:   # logits / logits_scaling, folded into the LM-head input
         b.v(Op.VSCALE, XN, XN, C + C_LOGIT, n=H)
     b.gemv(wfmt, LOGITS, XN, o_lm, V, H, flags=ARGMAX if lm_argmax else 0)
-    return b.image(int(kv_base[-1]), meta=dict(arch=cfg['model_type'], ctx=ctx, logits=LOGITS,
+    # scratchpad buffer map (debug/verification: lets RTL tests say which buffer diverged)
+    spm = dict(C=(C, len(consts)), NP=(NP, 48), X=(X, H), XN=(XN, H), NW=(NW, max(H, hd)), AO=(AO, H), Q=(Q, nH * hd),
+               K=(K, nKV * hd), V=(Vv, nKV * hd), ATT=(ATT, nH * hd), S=(S, gc * pad_to(ctx, 16)), G=(G, F), U=(U, F),
+               s=(s, 16), LOGITS=(LOGITS, V if not lm_argmax else 2), **{f'ROPE_{t}': (r, 2 * hd) for t, r in ROPE.items()})
+    if d['E']:
+        spm.update(RL=(RL, d['E']), TK=(TK, 2 * d['topk']), MO=(MO, H), EB=(EB, d['topk'] * 3 * Fe_max))
+    return b.image(int(kv_base[-1]), meta=dict(arch=cfg['model_type'], ctx=ctx, logits=LOGITS, sp_map=spm,
+                                               sp_top=b.sp_top,
                                                **{k: v for k, v in d.items() if k != 'theta'}))

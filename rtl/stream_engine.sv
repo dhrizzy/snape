@@ -9,7 +9,7 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     input  logic          clk,
     input  logic          rst_n,
     input  logic          start,
-    input  logic          w_fmt,           // 0 = W4, 1 = W8
+    input  logic [1:0]    w_fmt,           // 0 = W4, 1 = W8, 2 = W16
     input  logic [17:0]   rows,
     input  logic [15:0]   cols,            // multiple of 32
     input  logic [39:0]   base,
@@ -34,7 +34,9 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     st_t st;
 
     wire  [15:0] nsb    = (cols + 16'd255) >> 8;
-    wire  [31:0] rb     = w_fmt ? 32'(nsb) * 32'd272 : 32'(nsb) * 32'd144;     // bytes per row
+    wire         w16    = w_fmt == 2'd2;
+    wire  [31:0] rb     = w16 ? 32'(cols) * 32'd2 : w_fmt == 2'd1 ? 32'(nsb) * 32'd272 : 32'(nsb) * 32'd144;   // bytes per row
+    wire  [15:0] lane_n = w16 ? cols >> 3 : nsb;                        // W16: beats per row
     wire  [17:0] per    = (rows + 18'd3) >> 2;                                 // rows per lane (padded set)
     wire  [31:0] xlen   = 32'(nsb) << 8;                                       // padded x length
 
@@ -57,8 +59,8 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     logic         x_we;
     logic [AW-1:0] x_waddr;
     for (genvar j = 0; j < 4; j++) begin : ln
-        stream_lane #(.MAXB(MAXB)) lane (.clk, .rst_n, .x_we, .x_addr(x_waddr), .x_q(qq), .x_d(qd), .w_fmt,
-                                         .nsb, .beat_valid(fifo_v[j]), .beat(fifo_q[j]), .beat_ready(lane_ready[j]),
+        stream_lane #(.MAXB(MAXB)) lane (.clk, .rst_n, .x_we, .x_addr(x_waddr), .x_q(qq), .x_d(qd), .x_f(xblk), .w_fmt,
+                                         .nsb(lane_n), .beat_valid(fifo_v[j]), .beat(fifo_q[j]), .beat_ready(lane_ready[j]),
                                          .out_valid(lane_ov[j]), .y(lane_y[j]));
     end
 

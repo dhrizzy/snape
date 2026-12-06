@@ -15,10 +15,10 @@ from cocotb.triggers import RisingEdge, ReadOnly, NextTimeStep
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'compiler'))
 from potionmaster.build import Builder                     # noqa: E402
-from potionmaster.formats import F32, W4, W8               # noqa: E402
+from potionmaster.formats import F32, W4, W8, W16          # noqa: E402
 from potionmaster.ref import Machine                       # noqa: E402
 
-CASES = [(W4, 13, 320), (W8, 10, 288), (W4, 33, 512), (W8, 6, 864)]
+CASES = [(W4, 13, 320), (W8, 10, 288), (W4, 33, 512), (W8, 6, 864), (W16, 6, 256), (W16, 11, 96)]
 BASE = 0x1000
 
 
@@ -49,7 +49,7 @@ async def gemv_matches_reference(dut):
         dut.m_rsp_valid.value = 0
         await RisingEdge(dut.clk)
         dut.rst_n.value = 1
-        dut.w_fmt.value, dut.rows.value, dut.cols.value, dut.base.value = int(fmt == W8), rows, cols, BASE
+        dut.w_fmt.value, dut.rows.value, dut.cols.value, dut.base.value = fmt, rows, cols, BASE
         dut.start.value = 1
         await RisingEdge(dut.clk)
         dut.start.value = 0
@@ -89,7 +89,7 @@ async def gemv_matches_reference(dut):
         assert got == want, f'fmt {fmt} {rows}x{cols}: rows wrong/missing: ' \
                             f'{[r for r in range(rows) if got.get(r) != want[r]][:8]}'
         total += rows
-        dut._log.info(f'GEMV {rows}x{cols} {"W8" if fmt == W8 else "W4"}: {cyc} cycles, all rows bit-exact')
+        dut._log.info(f'GEMV {rows}x{cols} { {W4: "W4", W8: "W8", W16: "W16"}[fmt] }: {cyc} cycles, all rows bit-exact')
     dut._log.info(f'{total} rows across {len(CASES)} GEMVs bit-exact with the reference machine')
 
 

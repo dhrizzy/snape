@@ -25,7 +25,7 @@ module vpu_core #(parameter int SPW = 4096) (
     localparam logic [7:0] VADD = 8'h40, VMUL = 8'h41, VSCALE = 8'h42, VEXP = 8'h43, VSIGMOID = 8'h44,
                            VSUM = 8'h48, VMAX = 8'h49, VRSQRT = 8'h4A, VRECIP = 8'h4B, VMOV = 8'h4E, VBCAST = 8'h4F,
                            VNORM = 8'h50, VSOFTMAX = 8'h51, VROPE = 8'h52, VSWIGLU = 8'h53, VTANH = 8'h45,
-                           VGEGLU = 8'h54;
+                           VGEGLU = 8'h54, VTOPK = 8'h4C;
     `include "smath_consts.svh"
     localparam logic [31:0] ONE = 32'h3F800000, ZERO = 32'h00000000, NINF = 32'hFF800000, NEG1 = 32'hBF800000;
 
@@ -59,8 +59,21 @@ module vpu_core #(parameter int SPW = 4096) (
     fp32_mul ug9 (.a(g8), .b(32'h3F000000), .y(g9));
     fp32_mul ugA (.a(g9), .b(v), .y(f_geg));
 
+    // ---- VTOPK: k selection passes; each takes the first strict maximum among untaken (ties -> lower index)
+    logic [1023:0] taken;
+    logic [31:0]   tk_best;
+    logic [17:0]   tk_idx;
+    logic          tk_have;
+    logic [31:0]   tk_idx_f;
+    int28_to_fp32  tkc (.v(28'(tk_idx)), .y(tk_idx_f));
+    function automatic logic fgt_s(input logic [31:0] x, input logic [31:0] y);    // x > y as floats
+        if (x[30:0] == 0 && y[30:0] == 0) return 1'b0;
+        if (x[31] != y[31]) return !x[31];
+        return x[31] ? (x[30:0] < y[30:0]) : (x[30:0] > y[30:0]);
+    endfunction
+
     // ---- sequencer state
-    typedef enum logic [3:0] {IDLE, ELEM, RED, TREE, N_POST, N_OUT, SM_EXP, SM_SUM, SM_RCP, SM_SCL, ROPE} st_t;
+    typedef enum logic [3:0] {IDLE, ELEM, RED, TREE, N_POST, N_OUT, SM_EXP, SM_SUM, SM_RCP, SM_SCL, ROPE, TK_SCAN, TK_WR} st_t;
     st_t st;
     logic [17:0] i, m16, rbase, n_, h;                 // element index, padded length, row base, count, half
     logic [15:0] r, rows_;
@@ -160,6 +173,7 @@ module vpu_core #(parameter int SPW = 4096) (
                     VSUM, VMAX, VNORM: st <= RED;
                     VSOFTMAX: st <= RED;
                     VROPE: st <= ROPE;
+                    VTOPK: begin st <= TK_SCAN; taken <= '0; tk_have <= 0; end
                     VBCAST: begin st <= ELEM; sc <= sp[b]; end
                     default: st <= ELEM;
                 endcase
@@ -245,6 +259,21 @@ module vpu_core #(parameter int SPW = 4096) (
                         st <= RED;
                     end
                 end
+            end
+            TK_SCAN: begin                                                   // scan all n for the next pick
+                if (!taken[i] && (!tk_have || fgt_s(sp[b_ + i], tk_best))) begin
+                    tk_best <= sp[b_ + i]; tk_idx <= i; tk_have <= 1;
+                end
+                i <= i + 1;
+                if (i + 1 >= n_) st <= TK_WR;
+            end
+            TK_WR: begin                                                     // values at a[0:k], ids at a[k:2k]
+                sp[a_ + 18'(r)] <= tk_best;
+                sp[a_ + 18'(rows_) + 18'(r)] <= tk_idx_f;
+                taken[tk_idx] <= 1'b1;
+                tk_have <= 0; i <= 0;
+                if (r + 1 >= rows_) st <= IDLE;
+                else begin r <= r + 1; st <= TK_SCAN; end
             end
             ROPE: begin
                 sp[rbase + i] <= ro_y0;

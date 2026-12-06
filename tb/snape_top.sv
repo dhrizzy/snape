@@ -6,6 +6,7 @@ module snape_top #(parameter int WB = 1 << 18, parameter int KB = 1 << 14, param
     input  logic [63:0]   pos, token,
     output logic          done,
     output logic [31:0]   next_token,
+    input  logic [31:0]   dbg_stop,
     input  logic          h_we,
     input  logic [17:0]   h_addr,
     input  logic [31:0]   h_wdata,
@@ -30,7 +31,7 @@ module snape_top #(parameter int WB = 1 << 18, parameter int KB = 1 << 14, param
     logic [39:0]  m_req_addr [4];
     logic [127:0] m_rsp_data [4];
     snape_core core (.clk, .rst_n, .start, .prog_base, .reg3(64'd0), .reg4(64'(KV_BASE)), .pos, .token, .done,
-        .next_token, .mr_valid, .mr_addr, .mr_data(rd(mr_addr)), .mw_valid, .mw_addr, .mw_data,
+        .next_token, .dbg_stop, .mr_valid, .mr_addr, .mr_data(rd(mr_addr)), .mw_valid, .mw_addr, .mw_data,
         .m_req_valid, .m_req_addr, .m_req_ready(4'hF), .m_rsp_valid, .m_rsp_data, .h_we, .h_addr, .h_wdata, .h_rdata);
 
     always_ff @(posedge clk) if (mw_valid) begin
