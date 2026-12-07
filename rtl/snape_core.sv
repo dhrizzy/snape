@@ -220,6 +220,10 @@ module snape_core #(parameter int SPW = 16384) (
     always_ff @(posedge clk)
         if (st == IDLE && start) for (int k = 0; k < 32; k++) perf[k] <= 0;
         else if (st != IDLE) perf[st] <= perf[st] + 1;
+    logic [31:0] wbeats;       // weight beats fetched this token (bandwidth use = 16 B * beats / (64 B * GEMV cycles))
+    always_ff @(posedge clk)
+        if (st == IDLE && start) wbeats <= 0;
+        else wbeats <= wbeats + 32'($countones(m_req_valid & m_req_ready));
 
     // ---------------- control
     always_ff @(posedge clk or negedge rst_n) begin

@@ -113,7 +113,8 @@ async def tiny_llama_tokens(dut):
                    'rows': pf[6] + pf[7] + pf[10], 'argmax wr': pf[8], 'scan': sum(pf[11:19])}
             tot = sum(grp.values())
             dut._log.info('PROFILE ' + ', '.join(f'{k} {v} ({100 * v / tot:.0f}%)' for k, v in grp.items() if v)
-                          + f' | total {tot}, instr {pf[2]}')
+                          + f' | total {tot}, instr {pf[2]}, weight beats {int(dut.core.wbeats.value)}'
+                          + f' ({100 * int(dut.core.wbeats.value) / (4 * max(pf[3], 1)):.0f}% of 4 lanes during gemv)')
             dut._log.info(f'pos {pos}: all {V} logits bit-exact ({cyc} cycles)')
 
 
