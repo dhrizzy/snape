@@ -24,7 +24,7 @@ A, B, C, P = 0, 1024, 2048, 3072   # dst, src0, src1/weights/tables, params
 
 def instr(rng):
     op = rng.choice([Op.VADD, Op.VMUL, Op.VSCALE, Op.VMOV, Op.VBCAST, Op.VEXP, Op.VSIGMOID, Op.VRECIP, Op.VRSQRT,
-                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE, Op.VTANH, Op.VGEGLU, Op.VTOPK])
+                     Op.VSUM, Op.VMAX, Op.VNORM, Op.VSOFTMAX, Op.VSWIGLU, Op.VROPE, Op.VTANH, Op.VSOFTPLUS, Op.VGEGLU, Op.VTOPK])
     if op == Op.VNORM:
         rows, n = rng.randint(1, 3), rng.choice([32, 48, 64, 100])
         return Instr(op, a=A, b=B, c=C, imm=n | (P // 16) << 18, aux=rows)
@@ -101,7 +101,7 @@ async def random_vpu_ops(dut):
 def test_vpu():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'vpu_core.sv')
+    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'smath_log.sv', 'vpu_core.sv')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='vpu_core', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'vpu', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='vpu_core', test_module='test_vpu', test_dir=Path(__file__).parent)

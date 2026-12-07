@@ -15,9 +15,9 @@ sys.path.insert(0, str(ROOT / 'compiler'))
 sys.path.insert(0, str(ROOT / 'compiler' / 'tests'))
 from potionmaster.decoder import compile_decoder     # noqa: E402
 from potionmaster.ref import Machine                 # noqa: E402
-from test_decoder import CFG, GEMMA, GRANITE, random_weights  # noqa: E402
+from test_decoder import CFG, GEMMA, GRANITE, HYBRID, random_weights  # noqa: E402
 
-MODELS = {'llama': (CFG, {}), 'gemma': (GEMMA, dict(qk_norm=True, sandwich=True)), 'granite': (GRANITE, {})}
+MODELS = {'llama': (CFG, {}), 'gemma': (GEMMA, dict(qk_norm=True, sandwich=True)), 'granite': (GRANITE, {}), 'hybrid': (HYBRID, {})}
 
 CTX = 16
 TOKENS = [17, 404, 999, 3, 512, 77]          # 6 positions: Gemma's window-4 ring wraps
@@ -110,23 +110,24 @@ async def tiny_llama_tokens(dut):
             dut._log.info(f'pos {pos}: all {V} logits bit-exact ({cyc} cycles)')
 
 
-def test_snape_core(argmax=False, model='llama', bisect=False):
+def test_snape_core(argmax=False, model='llama', bisect=False, at=0):
     from cocotb_tools.runner import get_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     _, hexfile = build(argmax, model)
-    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'a16_quant.sv',
+    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'smath_log.sv', 'a16_quant.sv',
             'mac_block_dot.sv', 'stream_lane.sv', 'stream_engine.sv', 'vpu_core.sv', 'kv_unit.sv', 'snape_core.sv']
     runner = get_runner('icarus')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs] + [ROOT / 'tb' / 'snape_top.sv'], hdl_toplevel='snape_top',
-                 includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / 'snape_core', timescale=('1ns', '1ps'),
+                 includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / f'snape_core_{model}', timescale=('1ns', '1ps'),
                  always=True)
     runner.test(hdl_toplevel='snape_top', test_module='test_snape_core', test_dir=Path(__file__).parent,
-                plusargs=[f'+WMEM={hexfile}', f'+ARGMAX={int(argmax)}', f'+MODEL={model}', f'+BISECT={int(bisect)}'])
+                plusargs=[f'+WMEM={hexfile}', f'+ARGMAX={int(argmax)}', f'+MODEL={model}', f'+BISECT={int(bisect)}', f'+AT={at}'])
 
 
 if __name__ == '__main__':
     test_snape_core(argmax='--argmax' in sys.argv,
-                    model=next((m for m in MODELS if f'--{m}' in sys.argv), 'llama'), bisect='--bisect' in sys.argv)
+                    model=next((m for m in MODELS if f'--{m}' in sys.argv), 'llama'), bisect='--bisect' in sys.argv,
+                    at=next((int(a[5:]) for a in sys.argv if a.startswith('--at=')), 0))
 
 
 def ref_steps(img, t, pos, nsteps):
@@ -167,6 +168,11 @@ async def find_first_divergence(dut):
     top, spm, t0 = img.meta['sp_top'], img.meta['sp_map'], TOKENS[0]
 
     async def differs(n):
+        dut.h_wdata.value, dut.h_we.value = 0, 1      # reference starts from an all-zero scratchpad: so must the RTL
+        for k in range(top):
+            dut.h_addr.value = k
+            await RisingEdge(dut.clk)
+        dut.h_we.value = 0
         dut.dbg_stop.value = n
         await run_token(dut, t0, 0)
         full = await read_sp(dut, 0, top)
@@ -176,8 +182,12 @@ async def find_first_divergence(dut):
         return bad, ins
 
     lo, hi = 0, img.meta['n_instr']          # invariant: lo instructions agree, hi instructions differ
-    bad, _ = await differs(hi)
-    assert bad, 'no divergence at the end of token 0'
+    at = int(cocotb.plusargs.get('AT', '0'))   # known divergent count: skip the search
+    if at:
+        lo, hi = at - 1, at
+    else:
+        bad, _ = await differs(hi)
+        assert bad, 'no divergence at the end of token 0'
     while hi - lo > 1:
         mid = (lo + hi) // 2
         bad, _ = await differs(mid)
@@ -186,3 +196,36 @@ async def find_first_divergence(dut):
     bad, ins = await differs(hi)
     names = [n for n, (b, s) in spm.items() if any(b <= k < b + s for k in bad)]
     dut._log.info(f'FIRST DIVERGENT INSTRUCTION #{hi - 1}: {ins}  -> buffers {names}, words {bad[:6]}')
+    full = await read_sp(dut, 0, top)
+    m, _ = ref_steps(img, t0, 0, hi)
+    dut._log.info(f'  rtl {[hex(full[k]) for k in bad[:4]]} ref {[hex(int(m.sp[k:k+1].view(np.uint32)[0])) for k in bad[:4]]}'
+                  f' ref R{ins.rb}={m.r[ins.rb]}')
+    if ins.rb:   # which base register value reproduces the RTL result? (wrong address vs wrong datapath)
+        m0, _ = ref_steps(img, t0, 0, hi - 1)
+        rv, sp0 = m0.r[ins.rb], m0.sp.copy()
+        st_ = m0.r[12]                                   # R_ESTRIDE: try every expert id and a few odd bases
+        for cand in sorted({rv + d * st_ for d in range(-64, 65)} | {0, m0.r[3]} | {rv + d * 16 for d in range(-64, 65)}):
+            if cand < 0:
+                continue
+            m0.sp[:] = sp0
+            m0.r[ins.rb] = cand
+            try:
+                m0._exec(ins)
+            except IndexError:
+                continue
+            if all(int(m0.sp[k:k+1].view(np.uint32)[0]) == full[k] for k in bad[:8]):
+                dut._log.info(f'  RTL result matches reference with R{ins.rb}={cand} (true {rv}, diff {cand - rv})')
+                break
+        else:
+            dut._log.info('  no nearby base value reproduces the RTL result: datapath, not address')
+    seen = []
+    async def spy():   # what address does the core hand the stream engine at GEMV start?
+        while True:
+            await RisingEdge(dut.clk)
+            await ReadOnly()
+            if dut.core.se_go.value == 1:
+                seen.append((int(dut.core.maddr.value), int(dut.core.R[11].value), int(dut.core.ins.value) >> 120))
+    sp_task = cocotb.start_soon(spy())
+    await differs(hi)
+    sp_task.cancel()
+    dut._log.info(f'  GEMV starts (maddr, R11, op): {seen[-3:]}')

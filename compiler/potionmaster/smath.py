@@ -96,5 +96,8 @@ def sv_constants():
              f'localparam logic [31:0] X_MAX = {h(X_MAX)}, X_MIN = {h(X_MIN)};',
              "localparam logic [31:0] C [7] = '{" + ', '.join(h(c) for c in EXP_C) + '};',
              f'localparam logic [31:0] TANH_TINY = {h(F32(2.0 ** -12))}, GELU_C = {h(F32(0.044715))}, '
-             f'GELU_S = {h(F32(np.sqrt(2 / np.pi)))};']
+             f'GELU_S = {h(F32(np.sqrt(2 / np.pi)))};',
+             "localparam logic [31:0] LC [5] = '{" + ', '.join(h(c) for c in LOG_C) + '};',
+             f'localparam logic [31:0] SQRT2_T = {h(F32(1.4142135))}, SP_HI = {h(F32(20))}, '
+             f'SP_LO = {h(F32(-15))};']
     return '\n'.join(lines) + '\n'

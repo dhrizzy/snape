@@ -3,8 +3,7 @@
 //   stream_engine (GEMV W4/W8; writeback plain / ACC / ARGMAX), vpu_core (owns the scratchpad),
 //   kv_unit (BF16 KVSTORE / KVDOT / KVAXPY), the row unit (LOADROW FP32 / W8 / W4) and the scalar ALU.
 // Units share the scratchpad through vpu_core's host port; only the executing unit drives it.
-// First integration target: dense decoders (Llama family). Not yet: SCALE (MoE), STOREROW / STSCAN (Mamba),
-// W16 GEMV (routers), KV8, LDS/STS.
+// Runs dense, MoE (W16 router, VTOPK, LDS, GEMV SCALE) and Mamba-2 hybrids (STOREROW, STSCAN). Not yet: KV8, STS.
 module snape_core #(parameter int SPW = 16384) (
     input  logic          clk,
     input  logic          rst_n,
@@ -36,7 +35,8 @@ module snape_core #(parameter int SPW = 16384) (
 );
     localparam logic [7:0] HALT = 8'h01, WAIT = 8'h02, MARK = 8'h03, LOOP = 8'h04, BNZ = 8'h05, NOP = 8'h00,
         LI = 8'h08, ADDI = 8'h09, ADD = 8'h0A, MUL = 8'h0B, SHL = 8'h0C, ANDI = 8'h0D, MINI = 8'h0E,
-        GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26, LDS = 8'h0F;
+        GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26, LDS = 8'h0F,
+        STOREROW = 8'h27, STSCAN = 8'h28;
     localparam logic [7:0] F_ACC = 8'h01, F_ARGMAX = 8'h02, F_SCALE = 8'h10;
 
     // ---------------- registers and decode
@@ -57,9 +57,13 @@ module snape_core #(parameter int SPW = 16384) (
     function automatic logic [63:0] rr(input logic [3:0] k);
         return k == 0 ? 64'd0 : R[k];
     endfunction
-    wire  [39:0]  maddr = 40'(rr(rb) + 64'(imm));
+    // direct array reads (R[0] stays 0): a function call in a continuous assign is only re-evaluated when its
+    // arguments change, so rr() there went stale after R[rb] was rewritten (wrong MoE expert address)
+    wire  [63:0]  Rra = R[ra], Rrb = R[rb];
+    wire  [39:0]  maddr = 40'(Rrb + 64'(imm));
 
-    typedef enum logic [3:0] {IDLE, FETCH, EXEC, WAIT_SE, WAIT_VPU, WAIT_KV, ROW_D, ROW_S, ARG_WR, FIN} st_t;
+    typedef enum logic [4:0] {IDLE, FETCH, EXEC, WAIT_SE, WAIT_VPU, WAIT_KV, ROW_D, ROW_S, ARG_WR, FIN, ROW_W,
+        SC_LD, SC_DT, SC_DA, SC_ROW, SC_RD, SC_EL, SC_WR, SC_RED} st_t;
     st_t st;
 
     // ---------------- scratchpad (inside vpu_core) port mux
@@ -71,14 +75,14 @@ module snape_core #(parameter int SPW = 16384) (
     // ---------------- VPU
     logic vpu_go, vpu_busy;
     vpu_core #(.SPW(SPW)) vpu (.clk, .rst_n, .cmd_valid(vpu_go), .op, .flags, .a(fa), .b(fb), .c(fc),
-        .n(18'(imm[17:0]) + 18'(rr(ra))), .rows(aux), .par({imm[31:18], 4'b0000}), .busy(vpu_busy),
+        .n(18'(imm[17:0]) + 18'(Rra)), .rows(aux), .par({imm[31:18], 4'b0000}), .busy(vpu_busy),
         .h_we(s_we), .h_addr(s_addr), .h_wdata(s_wdata), .h_rdata(s_rdata));
 
     // ---------------- stream engine (GEMV)
     logic        se_go, se_done, se_xen, se_yv;
     logic [17:0] se_xaddr, se_yrow;
     logic [31:0] se_ydata, wb_sum;
-    stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt), .rows((flags & F_SCALE) ? fc : 18'(fc + 18'(rr(ra)))),
+    stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt), .rows((flags & F_SCALE) ? fc : 18'(fc + 18'(Rra))),
         .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata_q),
         .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
         .y_valid(se_yv), .y_row(se_yrow), .y_data(se_ydata), .done(se_done));
@@ -96,7 +100,7 @@ module snape_core #(parameter int SPW = 16384) (
     logic [31:0] kv_wdata;
     logic [39:0] kv_rdaddr, kv_wraddr;
     logic [127:0] kv_wrdata;
-    kv_unit kv (.clk, .rst_n, .cmd_valid(kv_go), .op, .a(fa), .b(fb), .n(fc + 18'(rr(ra))),
+    kv_unit kv (.clk, .rst_n, .cmd_valid(kv_go), .op, .a(fa), .b(fb), .n(fc + 18'(Rra)),
         .hd({aux[4:0], 5'b0}), .g(5'(aux[11:8]) + 5'd1), .addr(maddr), .busy(kv_busy),
         .sp_raddr(kv_raddr), .sp_rdata(s_rdata), .sp_we(kv_spwe), .sp_waddr(kv_waddr), .sp_wdata(kv_wdata),
         .rd_valid(kv_rdv), .rd_addr(kv_rdaddr), .rd_done(kv_rdv), .rd_data(mr_data),
@@ -126,13 +130,39 @@ module snape_core #(parameter int SPW = 16384) (
         else             rq = 8'({4'b0, ri[4] ? rbeat[8 * ri[3:0] + 4 +: 4] : rbeat[8 * ri[3:0] +: 4]}) - 8'd8;
     end
 
+    // ---------------- scan unit (STSCAN, Mamba-2): per head h, state row r: u = x*dt_h; S = dA_h*S + u*B (in DDR);
+    // y = 16-lane reduction of S*C (lane = col mod 16 folded in order, then a pairwise tree), as the reference.
+    localparam int MAXC = 256;   // shortcut: B|C cached in a local buffer, cols <= MAXC; size it from real configs later
+    logic [31:0] bc [2 * MAXC];
+    logic [31:0] sc_dt, sc_da, sc_u, sc_acc [16];
+    logic [7:0]  sc_h;
+    logic [17:0] sc_r, sc_c, sc_k;
+    logic [1:0]  sc_e;
+    wire  [17:0] sc_rows = {aux[7:0], 4'b0}, sc_cols = {aux[15:8], 4'b0}, sc_ci = sc_c + 18'(sc_e);
+    wire  [39:0] sc_ba = raddr0 + ((40'(sc_h) * 40'(sc_rows) + 40'(sc_r)) * 40'(sc_cols) + 40'(sc_c)) * 40'd4;
+    wire  [31:0] sc_old = rbeat[32 * sc_e +: 32], sc_b = bc[sc_ci], sc_cv = bc[sc_cols + sc_ci];
+    wire  [31:0] sc_accl = sc_acc[sc_ci[3:0]];
+    logic [31:0] sc_xu, sc_p1, sc_p2, sc_new, sc_p3, sc_accn, t8 [8], t4 [4], t2 [2], t1;
+    fp32_mul sm1 (.a(s_rdata), .b(sc_dt), .y(sc_xu));             // u = x * dt
+    fp32_mul sm2 (.a(sc_da), .b(sc_old), .y(sc_p1));
+    fp32_mul sm3 (.a(sc_u), .b(sc_b), .y(sc_p2));
+    fp32_add sa1 (.a(sc_p1), .b(sc_p2), .y(sc_new));               // S' = dA*S + u*B
+    fp32_mul sm4 (.a(sc_new), .b(sc_cv), .y(sc_p3));
+    fp32_add sa2 (.a(sc_accl), .b(sc_p3), .y(sc_accn));
+    for (genvar g = 0; g < 8; g++) begin : g_t8 fp32_add a (.a(sc_acc[2 * g]), .b(sc_acc[2 * g + 1]), .y(t8[g])); end
+    for (genvar g = 0; g < 4; g++) begin : g_t4 fp32_add a (.a(t8[2 * g]), .b(t8[2 * g + 1]), .y(t4[g])); end
+    for (genvar g = 0; g < 2; g++) begin : g_t2 fp32_add a (.a(t4[2 * g]), .b(t4[2 * g + 1]), .y(t2[g])); end
+    fp32_add st1 (.a(t2[0]), .b(t2[1]), .y(t1));
+
     // ---------------- scratchpad / memory port muxing
+    logic [127:0] wbn;    // STOREROW: beat being assembled
     always_comb begin
+        wbn = rbeat; wbn[32 * ri[1:0] +: 32] = s_rdata;
         s_we = 0; s_addr = h_addr; s_wdata = h_wdata;
         mr_valid = 0; mr_addr = 0; mw_valid = 0; mw_addr = 0; mw_data = 0;
         case (st)
             IDLE:    s_we = h_we;
-            EXEC:    s_addr = (op == LDS) ? fa : 18'(rr(ra));   // LDS word / GEMV SCALE weight word
+            EXEC:    s_addr = (op == LDS) ? fa : 18'(Rra);   // LDS word / GEMV SCALE weight word
             FETCH:   begin mr_valid = 1; mr_addr = prog_base + 40'(pc) * 40'd16; end
             WAIT_SE: begin
                 if (se_xen) s_addr = fb + se_xaddr;            // x index -> scratch address
@@ -153,6 +183,18 @@ module snape_core #(parameter int SPW = 16384) (
             end
             ROW_S:  begin mr_valid = 1; mr_addr = r_scale_addr; s_we = 1; s_addr = fa + ri; s_wdata = rval; end
             ARG_WR: begin s_we = 1; s_addr = fa + ri; s_wdata = ri == 0 ? amax : idx_f; end
+            // shortcut: STOREROW writes whole beats, so n must be a multiple of 4 (true for conv rows); else add byte enables
+            ROW_W:  begin
+                s_addr = fb + ri;
+                if (ri[1:0] == 2'd3 || ri + 1 >= rn) begin mw_valid = 1; mw_addr = raddr0 + 40'(ri >> 2) * 40'd16; mw_data = wbn; end
+            end
+            SC_LD:  s_addr = fc + sc_k;
+            SC_DT:  s_addr = 18'(Rra) + 18'(sc_h);
+            SC_DA:  s_addr = 18'(Rra) + 18'(flags) + 18'(sc_h);
+            SC_ROW: s_addr = fb + 18'(sc_h) * sc_rows + sc_r;
+            SC_RD:  begin mr_valid = 1; mr_addr = sc_ba; end
+            SC_WR:  begin mw_valid = 1; mw_addr = sc_ba; mw_data = rbeat; end
+            SC_RED: begin s_we = 1; s_addr = fa + 18'(sc_h) * sc_rows + sc_r; s_wdata = t1; end
             default: ;
         endcase
     end
@@ -205,6 +247,8 @@ module snape_core #(parameter int SPW = 16384) (
                         LDS:  if (ra != 0) R[ra] <= f2i(s_rdata);
                         KVDOT, KVAXPY, KVSTORE: begin kv_go <= 1; st <= WAIT_KV; end
                         LOADROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_D; end
+                        STOREROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_W; end
+                        STSCAN: begin raddr0 <= maddr; sc_h <= 0; sc_k <= 0; st <= SC_LD; end
                         default: if (op >= 8'h40) begin vpu_go <= 1; st <= WAIT_VPU; end
                     endcase
                 end
@@ -234,6 +278,25 @@ module snape_core #(parameter int SPW = 16384) (
                     ri <= ri + 1;
                     if (ri + 1 >= rn) st <= FETCH;
                     else st <= ROW_D;
+                end
+                ROW_W: begin rbeat <= wbn; ri <= ri + 1; if (ri + 1 >= rn) st <= FETCH; end
+                SC_LD: begin bc[sc_k] <= s_rdata; sc_k <= sc_k + 1; if (sc_k + 1 >= 2 * sc_cols) st <= SC_DT; end
+                SC_DT: begin sc_dt <= s_rdata; st <= SC_DA; end
+                SC_DA: begin sc_da <= s_rdata; sc_r <= 0; st <= SC_ROW; end
+                SC_ROW: begin
+                    sc_u <= sc_xu; sc_c <= 0; st <= SC_RD;
+                    for (int k = 0; k < 16; k++) sc_acc[k] <= 32'd0;
+                end
+                SC_RD: begin rbeat <= mr_data; sc_e <= 0; st <= SC_EL; end
+                SC_EL: begin
+                    rbeat[32 * sc_e +: 32] <= sc_new; sc_acc[sc_ci[3:0]] <= sc_accn; sc_e <= sc_e + 1;
+                    if (sc_e == 2'd3) st <= SC_WR;
+                end
+                SC_WR: begin sc_c <= sc_c + 4; if (sc_c + 4 >= sc_cols) st <= SC_RED; else st <= SC_RD; end
+                SC_RED: begin
+                    if (sc_r + 1 < sc_rows) begin sc_r <= sc_r + 1; st <= SC_ROW; end
+                    else if (sc_h + 1 < flags) begin sc_h <= sc_h + 1; st <= SC_DT; end
+                    else st <= FETCH;
                 end
                 FIN: begin done <= 1; st <= IDLE; end
                 default: st <= IDLE;

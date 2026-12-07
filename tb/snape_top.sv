@@ -1,6 +1,6 @@
 // Test harness for snape_core: weight/program memory and KV memory (16-byte beats) loaded with $readmemh from a
 // compiled Potionmaster image, same-cycle blocking port, 4 stream lanes with a fixed in-order latency.
-module snape_top #(parameter int WB = 1 << 18, parameter int KB = 1 << 14, parameter int LAT = 6) (
+module snape_top #(parameter int WB = 1 << 18, parameter int KB = 1 << 16, parameter int LAT = 6) (
     input  logic          clk, rst_n, start,
     input  logic [39:0]   prog_base,
     input  logic [63:0]   pos, token,
