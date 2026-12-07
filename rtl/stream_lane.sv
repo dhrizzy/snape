@@ -4,8 +4,8 @@
 //                                                W8 = 16 data beats (two per block)      + 1 scale beat (8 x fp16)
 // Scales arrive after their blocks, and integer block sums don't need them: the lane keeps 8 int sums per
 // super-block (not the weights) and runs acc += f32(sum_k) * (f32(d_k) * dx_k) in block order when the scale
-// beat lands. The chain runs on a snapshot (csums/cscales/csb), so beats keep flowing while it runs; input stalls
-// only if a scale beat arrives before the previous chain has finished.
+// beat lands. Sums and scales are double-buffered by super-block parity: the chain runs on one buffer while the
+// next super-block fills the other, so input stalls only when the buffer it needs is still owned by a chain.
 module stream_lane #(parameter int MAXB = 1024) (
     input  logic          clk,
     input  logic          rst_n,
@@ -40,12 +40,14 @@ module stream_lane #(parameter int MAXB = 1024) (
     logic [AW-1:0] blk;
     logic signed [27:0] mac_sum;
     logic [2:0]   kq [2];                 // block index travelling with the MAC pipe
-    logic signed [27:0] sums [8];
-    logic [3:0]   nsums;
-    logic [127:0] scales, cscales;
-    logic signed [27:0] csums [8];
-    logic [15:0]  csb;
-    logic         chain, have_scales;
+    logic         pq [2];                 // ... and its buffer
+    logic signed [27:0] sums [2][8];
+    logic [3:0]   nsums [2];
+    logic [127:0] scales [2];
+    logic [15:0]  sbq [2];                // super-block index held in each buffer
+    logic [1:0]   busy;                   // buffer's scale arrived, chain not finished
+    logic         dpar, cpar;             // buffer being filled / next to chain
+    logic         chain;
     logic [3:0]   ck;                     // chain step
     logic [31:0]  acc;
     wire          w8 = w_fmt == 2'd1, w16 = w_fmt == 2'd2;
@@ -53,7 +55,7 @@ module stream_lane #(parameter int MAXB = 1024) (
     wire          is_scale = bi == ndata;
     wire  [2:0]   kblk = w8 ? 3'(bi >> 1) : 3'(bi);
 
-    assign beat_ready = w16 || !have_scales;
+    assign beat_ready = w16 || !busy[dpar];
     assign blk = AW'({sb, 3'b000} + kblk);
     always_comb begin
         mac_v = !w16 && beat_valid && beat_ready && !is_scale && (!w8 || bi[0]);
@@ -64,10 +66,12 @@ module stream_lane #(parameter int MAXB = 1024) (
 
     // ---- chain: acc += f32(sum_k) * (f32(d_k) * dx_k), k = 0..7
     logic [31:0] dwk, sfk, scl, term, acc_next;
+    wire  [127:0] cscl = scales[cpar];
+    wire  signed [27:0] csum = sums[cpar][ck[2:0]];
     logic [AW-1:0] cblk;
-    assign cblk = AW'({csb, 3'b000} + ck[2:0]);
-    fp16_to_fp32  c1 (.h(cscales[16*ck[2:0] +: 16]), .y(dwk));
-    int28_to_fp32 c2 (.v(csums[ck[2:0]]), .y(sfk));
+    assign cblk = AW'({sbq[cpar], 3'b000} + ck[2:0]);
+    fp16_to_fp32  c1 (.h(cscl[16*ck[2:0] +: 16]), .y(dwk));
+    int28_to_fp32 c2 (.v(csum), .y(sfk));
     fp32_mul      m1 (.a(dwk), .b(xd[cblk]), .y(scl));
     fp32_mul      m2 (.a(sfk), .b(scl), .y(term));
     fp32_add      a1 (.a(acc), .b(term), .y(acc_next));
@@ -91,13 +95,14 @@ module stream_lane #(parameter int MAXB = 1024) (
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             wt <= 0;
-            bi <= 0; sb <= 0; nsums <= 0; chain <= 0; have_scales <= 0; ck <= 0; acc <= 0; out_valid <= 0;
+            bi <= 0; sb <= 0; nsums[0] <= 0; nsums[1] <= 0; busy <= 0; dpar <= 0; cpar <= 0; chain <= 0; ck <= 0; acc <= 0; out_valid <= 0;
         end else begin
             out_valid <= 1'b0;
             kq[0] <= kblk;  kq[1] <= kq[0];
+            pq[0] <= dpar;  pq[1] <= pq[0];
             if (mac_ov) begin
-                sums[kq[1]] <= mac_sum;
-                nsums <= nsums + 4'd1;
+                sums[pq[1]][kq[1]] <= mac_sum;
+                nsums[pq[1]] <= nsums[pq[1]] + 4'd1;
             end
             if (w16 && beat_valid) begin                     // W16: accumulate every beat, row ends after nsb beats
                 if (wt == nsb - 16'd1) begin y <= wacc_next; out_valid <= 1'b1; acc <= 32'd0; wt <= 0; end
@@ -105,27 +110,23 @@ module stream_lane #(parameter int MAXB = 1024) (
             end
             if (!w16 && beat_valid && beat_ready) begin
                 if (is_scale) begin
-                    scales <= beat;
-                    have_scales <= 1'b1;
+                    scales[dpar] <= beat; sbq[dpar] <= sb; busy[dpar] <= 1'b1; dpar <= ~dpar;
+                    sb <= (sb == nsb - 16'd1) ? 16'd0 : sb + 16'd1;
                     bi <= 0;
                 end else begin
                     if (w8 && !bi[0]) lo <= beat;
                     bi <= bi + 5'd1;
                 end
             end
-            if (have_scales && !chain && nsums == 4'd8 && !mac_ov) begin   // all 8 sums landed: snapshot, start the chain
+            if (busy[cpar] && !chain && nsums[cpar] == 4'd8) begin      // all 8 sums of that buffer landed
                 chain <= 1'b1; ck <= 0;
-                for (int k = 0; k < 8; k++) csums[k] <= sums[k];
-                cscales <= scales; csb <= sb;
-                have_scales <= 1'b0; nsums <= 0;
-                sb <= (sb == nsb - 16'd1) ? 16'd0 : sb + 16'd1;
             end
             if (chain) begin
                 acc <= acc_next;
                 ck <= ck + 4'd1;
                 if (ck == 4'd7) begin
-                    chain <= 1'b0;
-                    if (csb == nsb - 16'd1) begin            // row done: emit and restart from +0.0
+                    chain <= 1'b0; busy[cpar] <= 1'b0; nsums[cpar] <= 0; cpar <= ~cpar;
+                    if (sbq[cpar] == nsb - 16'd1) begin            // row done: emit and restart from +0.0
                         y <= acc_next; out_valid <= 1'b1;
                         acc <= 32'd0;
                     end
