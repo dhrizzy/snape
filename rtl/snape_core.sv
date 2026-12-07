@@ -69,21 +69,22 @@ module snape_core #(parameter int SPW = 16384) (
     // ---------------- scratchpad (inside vpu_core) port mux
     logic        s_we;
     logic [17:0] s_addr;
-    logic [31:0] s_wdata, s_rdata, s_rdata_q;
-    always_ff @(posedge clk) s_rdata_q <= s_rdata;            // stream engine x reads see data next cycle
+    logic [31:0] s_wdata, s_rdata;
+    logic [127:0] s_rdata4, s_rdata4_q;
+    always_ff @(posedge clk) s_rdata4_q <= s_rdata4;            // stream engine x reads see data next cycle
 
     // ---------------- VPU
     logic vpu_go, vpu_busy;
     vpu_core #(.SPW(SPW)) vpu (.clk, .rst_n, .cmd_valid(vpu_go), .op, .flags, .a(fa), .b(fb), .c(fc),
         .n(18'(imm[17:0]) + 18'(Rra)), .rows(aux), .par({imm[31:18], 4'b0000}), .busy(vpu_busy),
-        .h_we(s_we), .h_addr(s_addr), .h_wdata(s_wdata), .h_rdata(s_rdata));
+        .h_we(s_we), .h_addr(s_addr), .h_wdata(s_wdata), .h_rdata(s_rdata), .h_rdata4(s_rdata4));
 
     // ---------------- stream engine (GEMV)
     logic        se_go, se_done, se_xen, se_yv;
     logic [17:0] se_xaddr, se_yrow;
     logic [31:0] se_ydata, wb_sum;
     stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt), .rows((flags & F_SCALE) ? fc : 18'(fc + 18'(Rra))),
-        .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata_q),
+        .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata4_q),
         .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
         .y_valid(se_yv), .y_row(se_yrow), .y_data(se_ydata), .done(se_done));
     logic [31:0] scale_w, wb_scaled;
@@ -224,6 +225,10 @@ module snape_core #(parameter int SPW = 16384) (
     always_ff @(posedge clk)
         if (st == IDLE && start) wbeats <= 0;
         else wbeats <= wbeats + 32'($countones(m_req_valid & m_req_ready));
+    logic [31:0] xload;        // cycles the stream engine spends loading x (no weight streaming yet)
+    always_ff @(posedge clk)
+        if (st == IDLE && start) xload <= 0;
+        else if (se.st == 2'd1) xload <= xload + 1;
 
     // ---------------- control
     always_ff @(posedge clk or negedge rst_n) begin

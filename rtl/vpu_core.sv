@@ -20,7 +20,8 @@ module vpu_core #(parameter int SPW = 4096) (
     input  logic        h_we,
     input  logic [17:0] h_addr,
     input  logic [31:0] h_wdata,
-    output logic [31:0] h_rdata
+    output logic [31:0] h_rdata,
+    output logic [127:0] h_rdata4          // sp[h_addr +: 4] (stream engine x loads)
 );
     localparam logic [7:0] VADD = 8'h40, VMUL = 8'h41, VSCALE = 8'h42, VEXP = 8'h43, VSIGMOID = 8'h44,
                            VSUM = 8'h48, VMAX = 8'h49, VRSQRT = 8'h4A, VRECIP = 8'h4B, VMOV = 8'h4E, VBCAST = 8'h4F,
@@ -31,6 +32,7 @@ module vpu_core #(parameter int SPW = 4096) (
 
     logic [31:0] sp [SPW];
     assign h_rdata = sp[h_addr];
+    assign h_rdata4 = {sp[h_addr + 18'd3], sp[h_addr + 18'd2], sp[h_addr + 18'd1], sp[h_addr]};
 
     // ---- datapath: shared FP units on two operands (u, v) + composed functions
     logic [31:0] u, v, f_add, f_mul, f_exp, f_div, f_sqrt, f_rsq, f_sig, f_swi, t_e, t_a, t_m;

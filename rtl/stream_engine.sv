@@ -1,5 +1,6 @@
 // Stream engine: executes one GEMV (spec 6: y[r] = W[r,:] . x, W4/W8) end to end, bit-exact with the reference.
-//   1. LOADX : reads x[0:cols] from the scratchpad (1 word/cycle, zero padding to whole super-blocks), quantises
+//   1. LOADX : reads x[0:cols] from the scratchpad (4 words/cycle; each all-padding block up to a whole super-block
+//              takes 1 cycle; cols is a multiple of 32 so padding is always whole blocks), quantises
 //              each 32-block to A16 (a16_quant) and broadcasts it into the 4 lanes' activation buffers.
 //   2. STREAM: lane j reads its row-set (rows j, j+4, ...) from base + j * ceil(rows/4) * row_bytes, one 16-byte
 //              beat per request, credit-limited by its return FIFO (lanes stall during their FP32 chains).
@@ -13,10 +14,10 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     input  logic [17:0]   rows,
     input  logic [15:0]   cols,            // multiple of 32
     input  logic [39:0]   base,
-    // scratchpad read: x[x_rd_addr] returned on x_rd_data in the next cycle
+    // scratchpad read: x[x_rd_addr +: 4] returned on x_rd_data (word k in bits 32k) in the next cycle
     output logic          x_rd_en,
     output logic [17:0]   x_rd_addr,
-    input  logic [31:0]   x_rd_data,
+    input  logic [127:0]  x_rd_data,
     // memory: one read port per lane, 16-byte beats
     output logic [3:0]    m_req_valid,
     output logic [39:0]   m_req_addr [4],
@@ -42,8 +43,8 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
 
     // ---- LOADX: gather 32 words, quantise, broadcast
     logic [31:0]   xi;                 // next x word index to request
-    logic          inflight, xreal;    // a word for the previous index arrives this cycle (real/pad)
-    logic [4:0]    xk;                 // position in the current block
+    logic          inflight, xreal;    // last cycle issued 4 real words (xreal) or one zero block (!xreal)
+    logic [4:0]    xk;                 // position in the current block (steps of 4)
     logic [AW-1:0] xb;                 // block being assembled
     logic [1023:0] xblk;
     logic          qv;
@@ -86,7 +87,7 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
             acc_req[j] = m_req_valid[j] && m_req_ready[j];
             pop[j] = fifo_v[j] && lane_ready[j];
         end
-        x_rd_en   = st == LOADX && xi < xlen && xi < 32'(cols);
+        x_rd_en   = st == LOADX && xi < 32'(cols);
         x_rd_addr = 18'(xi);
     end
 
@@ -104,13 +105,16 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
                     for (int j = 0; j < 4; j++) begin issued[j] <= 0; outk[j] <= 0; end
                 end
                 LOADX: begin
-                    inflight <= xi < xlen;                     // a word (real or zero padding) for index xi
+                    inflight <= xi < xlen;                     // 4 real words, or one whole zero block
                     xreal    <= x_rd_en;
-                    if (xi < xlen) xi <= xi + 32'd1;
-                    if (inflight) begin                        // that word is available now
-                        xblk[32*xk +: 32] <= xreal ? x_rd_data : 32'd0;
-                        xk <= xk + 5'd1;
-                        if (xk == 5'd31) begin x_we <= 1'b1; x_waddr <= xb; xb <= xb + 1'b1; end
+                    if (xi < xlen) xi <= xi + (x_rd_en ? 32'd4 : 32'd32);
+                    if (inflight && xreal) begin               // those 4 words are available now
+                        xblk[32*xk +: 128] <= x_rd_data;
+                        xk <= xk + 5'd4;
+                        if (xk == 5'd28) begin x_we <= 1'b1; x_waddr <= xb; xb <= xb + 1'b1; end
+                    end else if (inflight) begin               // padding block
+                        xblk <= '0;
+                        x_we <= 1'b1; x_waddr <= xb; xb <= xb + 1'b1;
                     end
                     if (xi == xlen && !inflight && !x_we) st <= STREAM;
                 end

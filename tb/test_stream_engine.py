@@ -81,7 +81,7 @@ async def gemv_matches_reference(dut):
                 if reqv >> j & 1 and ready[j]:
                     a = addrs[j] - BASE
                     inflight[j].append((cyc + prng.randint(5, 40), int.from_bytes(mem[a:a + 16], 'little')))
-            xdata = int(np.asarray(x[xaddr], F32).view(np.uint32)) if xen else 0
+            xdata = sum(int(np.asarray(x[xaddr + k], F32).view(np.uint32)) << (32 * k) for k in range(4)) if xen else 0
             await NextTimeStep()
             if done or cyc > 200000:
                 break
