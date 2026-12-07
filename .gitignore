@@ -12,3 +12,4 @@ __pycache__/
 *.fst
 sim_build/
 results.xml
+graphify-out/
