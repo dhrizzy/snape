@@ -107,6 +107,13 @@ async def tiny_llama_tokens(dut):
                         dut._log.info(f'  DIVERGED {name:10s} @{base}: {nd}/{size} words, first +{k0}: '
                                       f'rtl {full[base + k0]:#010x} ref {ref[base + k0]:#010x}')
             assert not bad, f'pos {pos}: {len(bad)} of {V} logits differ, first {bad[:5]}'
+        if pos == len(TOKENS) - 1:   # cycle profile of the last token, grouped by unit
+            pf = [int(dut.core.perf[k].value) for k in range(19)]
+            grp = {'fetch+decode': pf[1] + pf[2] + pf[9], 'gemv (stream)': pf[3], 'vpu': pf[4], 'kv': pf[5],
+                   'rows': pf[6] + pf[7] + pf[10], 'argmax wr': pf[8], 'scan': sum(pf[11:19])}
+            tot = sum(grp.values())
+            dut._log.info('PROFILE ' + ', '.join(f'{k} {v} ({100 * v / tot:.0f}%)' for k, v in grp.items() if v)
+                          + f' | total {tot}, instr {pf[2]}')
             dut._log.info(f'pos {pos}: all {V} logits bit-exact ({cyc} cycles)')
 
 

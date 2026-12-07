@@ -215,6 +215,12 @@ module snape_core #(parameter int SPW = 16384) (
         return x == y || (x[30:0] == 0 && y[30:0] == 0);
     endfunction
 
+    // ---------------- performance counters: cycles spent in each sequencer state during the current token
+    logic [31:0] perf [32];
+    always_ff @(posedge clk)
+        if (st == IDLE && start) for (int k = 0; k < 32; k++) perf[k] <= 0;
+        else if (st != IDLE) perf[st] <= perf[st] + 1;
+
     // ---------------- control
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
