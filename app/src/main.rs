@@ -20,15 +20,40 @@ fn find_root() -> Option<PathBuf> {
         .into_iter().flatten().find_map(|s| s.ancestors().find(|p| ok(p)).map(Path::to_path_buf))
 }
 
-fn run_cli(python: &str, root: &Path, args: &[String]) -> Result<Value, String> {
-    let mut cmd = Command::new(python);
-    cmd.arg(root.join("compiler").join("pm_cli.py")).args(args).current_dir(root);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashing up
+// The configured Python first; for the default names also the usual alternatives. Store Python is an app alias that
+// the PATH search skips, but it starts fine by full path.
+fn pythons(configured: &str) -> Vec<String> {
+    let mut v = vec![configured.to_string()];
+    if configured == "python" || configured == "python3" {
+        if cfg!(windows) {
+            v.push("py".into());
+            if let Some(la) = std::env::var_os("LOCALAPPDATA") {
+                let apps = Path::new(&la).join("Microsoft").join("WindowsApps");
+                v.extend(["python.exe", "python3.exe"].map(|n| apps.join(n).to_string_lossy().into_owned()));
+            }
+        } else {
+            v.push(if configured == "python" { "python3" } else { "python" }.into());
+        }
     }
-    let out = cmd.output().map_err(|e| format!("Could not start '{python}': {e}"))?;
+    v
+}
+
+fn run_cli(python: &str, root: &Path, args: &[String]) -> Result<Value, String> {
+    let mut out = None;
+    for py in pythons(python) {
+        let mut cmd = Command::new(&py);
+        cmd.arg(root.join("compiler").join("pm_cli.py")).args(args).current_dir(root);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flashing up
+        }
+        match cmd.output() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            r => { out = Some(r.map_err(|e| format!("Could not start '{py}': {e}"))?); break; }
+        }
+    }
+    let out = out.ok_or_else(|| format!("Python not found ('{python}'). Install Python 3 with numpy, torch and transformers, or set its path below."))?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().rev().map(str::trim).find(|l| l.starts_with('{') || l.starts_with('['));
     let v: Value = match line {
@@ -79,28 +104,39 @@ fn show_plan(ui: &AppWindow, p: &Value) {
     ui.set_reveal(1.0);
 }
 
-fn show_images(ui: &AppWindow, v: &Value) {
-    let rows: Vec<ImageRow> = v.as_array().cloned().unwrap_or_default().iter()
-        .map(|i| ImageRow { file: s(i, "file").into(), mb: format!("{} MB", f(i, "mb")).into(), when: s(i, "when").into() })
+// build/images listing straight from the filesystem (no Python needed), newest first
+fn refresh_images(ui: &AppWindow) {
+    let ago = |t: std::time::SystemTime| match t.elapsed().map(|d| d.as_secs()).unwrap_or(0) {
+        s @ 0..=59 => format!("{s} s ago"),
+        s @ 60..=3599 => format!("{} min ago", s / 60),
+        s @ 3600..=86399 => format!("{} h ago", s / 3600),
+        s => format!("{} days ago", s / 86400),
+    };
+    let dir = find_root().map(|r| r.join("build").join("images"));
+    let mut v: Vec<_> = dir.and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".snp.npz"))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            let t = m.modified().ok()?;
+            Some((t, ImageRow { file: e.file_name().to_string_lossy().into_owned().into(),
+                                mb: format!("{:.1} MB", m.len() as f64 / 1e6).into(), when: ago(t).into() }))
+        })
         .collect();
-    ui.set_images(ModelRc::new(VecModel::from(rows)));
+    v.sort_by(|a, b| b.0.cmp(&a.0));
+    ui.set_images(ModelRc::new(VecModel::from(v.into_iter().map(|x| x.1).collect::<Vec<_>>())));
 }
 
 fn start(ui: &AppWindow, kind: &'static str) {
     let Some(root) = find_root() else {
-        ui.set_toast_err(true);
-        ui.set_toast("Snape repo not found: set SNAPE_ROOT or run the app from inside the repo.".into());
+        toast(ui, "Snape repo not found: set SNAPE_ROOT or run the app from inside the repo.".into(), true);
         return;
     };
-    let mut args = vec![kind.to_string()];
-    if kind != "images" {
-        args.extend([ui.get_model().trim().to_string(), "--fmt".into(), ["w4", "w8", "w16"][ui.get_fmt().clamp(0, 2) as usize].into(),
-                     "--ctx".into(), ui.get_ctx().to_string()]);
-        if ui.get_kv8() { args.push("--kv8".into()); }
-        ui.set_busy(true);
-        ui.set_busy_text(if kind == "plan" { "Planning".into() } else { "Compiling".into() });
-        if kind == "plan" { ui.set_reveal(0.0); }
-    }
+    let mut args = vec![kind.to_string(), ui.get_model().trim().to_string(), "--fmt".into(),
+                        ["w4", "w8", "w16"][ui.get_fmt().clamp(0, 2) as usize].into(), "--ctx".into(), ui.get_ctx().to_string()];
+    if ui.get_kv8() { args.push("--kv8".into()); }
+    ui.set_busy(true);
+    ui.set_busy_text(if kind == "plan" { "Planning".into() } else { "Compiling".into() });
+    if kind == "plan" { ui.set_reveal(0.0); }
     let python = ui.get_python().to_string();
     let weak = ui.as_weak();
     let t0 = Instant::now();
@@ -108,14 +144,13 @@ fn start(ui: &AppWindow, kind: &'static str) {
         let res = run_cli(&python, &root, &args);
         let _ = weak.upgrade_in_event_loop(move |ui| {
             let secs = t0.elapsed().as_secs_f32();
-            if kind != "images" { ui.set_busy(false); }
+            ui.set_busy(false);
             match res {
                 Ok(v) if kind == "plan" => { show_plan(&ui, &v); toast(&ui, format!("Planned in {secs:.1}s"), false); }
-                Ok(v) if kind == "compile" => {
+                Ok(v) => {
                     toast(&ui, format!("Compiled {} ({} MB) in {secs:.0}s", s(&v, "file"), f(&v, "mb")), false);
-                    start(&ui, "images");
+                    refresh_images(&ui);
                 }
-                Ok(v) => show_images(&ui, &v),
                 Err(e) => toast(&ui, e, true),
             }
         });
@@ -133,6 +168,10 @@ fn toast(ui: &AppWindow, msg: String, err: bool) {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    if std::env::var_os("SLINT_BACKEND").is_none() {
+        // software renderer: ~60 MB vs ~110 MB with the GL one, 0 idle CPU either way; SLINT_BACKEND=winit-femtovg for GPU
+        let _ = slint::BackendSelector::new().renderer_name("software".into()).select();
+    }
     let ui = AppWindow::new()?;
     ui.set_python(std::env::var("SNAPE_PYTHON").unwrap_or_else(|_| if cfg!(windows) { "python".into() } else { "python3".into() }).into());
     let w = ui.as_weak();
@@ -140,7 +179,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let w = ui.as_weak();
     ui.on_compile(move || if let Some(u) = w.upgrade() { start(&u, "compile") });
     let w = ui.as_weak();
-    ui.on_refresh(move || if let Some(u) = w.upgrade() { start(&u, "images") });
+    ui.on_refresh(move || if let Some(u) = w.upgrade() { refresh_images(&u) });
     // elapsed-time label while a job runs (ticks 5x/s only while busy)
     let ticker = Rc::new(Timer::default());
     let (w, began) = (ui.as_weak(), Rc::new(std::cell::Cell::new(None::<Instant>)));
@@ -154,6 +193,6 @@ fn main() -> Result<(), slint::PlatformError> {
             began.set(None);
         }
     });
-    start(&ui, "images");
+    refresh_images(&ui);
     ui.run()
 }

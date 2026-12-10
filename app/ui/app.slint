@@ -27,6 +27,11 @@ component Chip inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     callback clicked;
+    accessible-role: button;              // screen readers and UI automation see a toggle button
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => { root.clicked(); }
     height: 30px;
     border-radius: 8px;
     background: active ? Theme.accent : (ta.has-hover ? #2c313f : Theme.card);
@@ -44,6 +49,10 @@ component Action inherits Rectangle {
     in property <bool> primary;
     in property <bool> enabled: true;
     callback clicked;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
     height: 40px;
     border-radius: 10px;
     border-width: primary ? 0px : 1px;
@@ -134,13 +143,14 @@ export component AppWindow inherits Window {
     HorizontalLayout {
         // ---------- controls ----------
         Rectangle {
-            width: 320px;
+            width: 340px;
             background: Theme.panel;
             VerticalLayout {
                 padding: 20px;
                 spacing: 8px;
                 HorizontalLayout {
                     spacing: 8px;
+                    alignment: start;
                     Text { text: "Potionmaster"; color: Theme.ink; font-size: 22px; font-weight: 800; }
                     Text { text: "for Snape"; color: Theme.muted; font-size: 13px; vertical-alignment: bottom; }
                 }
@@ -171,9 +181,10 @@ export component AppWindow inherits Window {
                 }
                 Rectangle { height: 6px; }
                 Label { text: "CONTEXT"; }
+                SpinBox { value <=> root.ctx; minimum: 16; maximum: 1048576; width: 150px; }
                 HorizontalLayout {
                     spacing: 6px;
-                    SpinBox { value <=> root.ctx; minimum: 16; maximum: 1048576; width: 120px; }
+                    alignment: start;
                     for c in [2048, 8192, 32768, 131072]: Chip {
                         text: c >= 131072 ? "128K" : (c >= 32768 ? "32K" : (c >= 8192 ? "8K" : "2K"));
                         active: root.ctx == c;
@@ -222,6 +233,7 @@ export component AppWindow inherits Window {
             VerticalLayout {
                 padding: 22px;
                 spacing: 14px;
+                alignment: start;   // cards keep their natural height; spare room stays below
                 if !root.has-plan: VerticalLayout {
                     padding-top: 80px;
                     spacing: 6px;
