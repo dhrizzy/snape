@@ -1,12 +1,15 @@
 [package]
 name = "potionmaster"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Potionmaster: desktop app for the Snape compiler (plan, compile, browse images)"
 
 [dependencies]
-eframe = "0.38"   # default features: glow renderer + x11/wayland on Linux
+slint = "1.19"      # declarative UI, GPU renderer, built-in animations; Windows/macOS/Linux
 serde_json = "1"
+
+[build-dependencies]
+slint-build = "1.19"
 
 [profile.release]
 opt-level = 3

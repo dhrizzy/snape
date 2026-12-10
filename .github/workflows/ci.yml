@@ -1,0 +1,51 @@
+# Potionmaster desktop app on Windows/macOS/Linux + the compiler's Python tests.
+# Runs only when the app, compiler or runtime change (or by hand), to keep Actions minutes low on this private repo.
+name: ci
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', 'compiler/**', 'spinner/**', 'sim/configs/**', '.github/workflows/ci.yml']
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages (fontconfig, xkbcommon)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfontconfig1-dev libxkbcommon-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            app/target
+          key: cargo-${{ runner.os }}-${{ hashFiles('app/Cargo.lock') }}
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potionmaster-${{ runner.os }}
+          path: |
+            app/target/release/potionmaster
+            app/target/release/potionmaster.exe
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pytest transformers && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pytest -q compiler/tests

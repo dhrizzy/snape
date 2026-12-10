@@ -58,3 +58,17 @@ Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (referen
 | `app/` | Potionmaster desktop app (Rust, Windows/macOS/Linux); backend `compiler/pm_cli.py` (JSON CLI) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
 | `context.md` | Project log and decisions |
+
+## Potionmaster app (desktop UI for the compiler)
+
+Native Rust + [Slint](https://slint.dev) app: pick a model, weight format, context and KV format; **Plan** shows weight
+size, instructions/token and modelled tok/s (ZCU102 and the Snape chip) with animated bars; **Compile image** writes a
+`.snp` image to `build/images/` for Spinner. The UI only redraws while something animates.
+
+```
+cd app && cargo build --release        # Windows / macOS / Linux (Linux: apt install libfontconfig1-dev libxkbcommon-dev)
+```
+
+It runs `compiler/pm_cli.py` with the Python in `SNAPE_PYTHON` (default `python`/`python3`; needs numpy, torch,
+transformers) and finds the repo from its own location or `SNAPE_ROOT`. CI (`.github/workflows/ci.yml`) builds it on all
+three OSes and uploads the binaries as artifacts.
