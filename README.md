@@ -37,7 +37,7 @@ activation/KV precision on small models (see `context.md`).
 | A16 activation quantiser | `rtl/a16_quant.sv` | 3,000 blocks vs `quant_a16` |
 | Snape `exp` (fixed FP32 op sequence) | `rtl/smath_exp.sv` | 22,019 inputs vs `smath.exp` |
 | Snape `log` / `softplus` | `rtl/smath_log.sv` | 12,223 / 12,023 inputs vs `smath` |
-| GEMV lane / stream lane (real DDR layout) | `rtl/gemv_lane.sv`, `rtl/stream_lane.sv` | 600 rows; packed matrices vs reference GEMV |
+| Stream lane (real DDR layout) | `rtl/stream_lane.sv` | 600 rows; packed matrices vs reference GEMV |
 | 4-lane stream engine (whole GEMV) | `rtl/stream_engine.sv` | 4 GEMVs through a random-latency memory model |
 | Vector unit (19 ops incl. RMSNorm, softmax, RoPE, SwiGLU, GeGLU, top-k, softplus) | `rtl/vpu_core.sv` | 200 random instructions vs reference `_exec` |
 | BF16 KV unit (store, grouped dot, combine) | `rtl/kv_unit.sv` | 40 random ops vs reference `_exec` |
@@ -70,5 +70,5 @@ cd app && cargo build --release        # Windows / macOS / Linux (Linux: apt ins
 ```
 
 It runs `compiler/pm_cli.py` with the Python in `SNAPE_PYTHON` (default `python`/`python3`; needs numpy, torch,
-transformers) and finds the repo from its own location or `SNAPE_ROOT`. CI (`.github/workflows/ci.yml`) builds it on all
+transformers) and finds the repo from its own location or `SNAPE_ROOT`. CI (`.github/workflows/app.yml`) builds it on all
 three OSes and uploads the binaries as artifacts.

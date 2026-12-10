@@ -7,6 +7,7 @@ Devices:
   RefDev()                              the bit-exact reference machine (potionmaster.ref), for testing without a board.
 Usage:
   python spinner/spinner.py model.snp --tokens 17,404,999 --n 16 [--board REGS,IMG,KV] [--tokenizer hf/path]
+  python spinner/spinner.py model.snp --export DIR      (for spinner/board.py on a board without numpy)
 """
 import argparse
 import json
@@ -32,6 +33,17 @@ def save_image(img, path):
     hdr = dict(bases=[b for b, _ in img.regions], prog_base=img.prog_base,
                regs={str(k): v for k, v in img.regs.items()}, meta=img.meta)
     np.savez(path, hdr=np.frombuffer(json.dumps(hdr, default=int).encode(), np.uint8), **arrs)
+
+
+def export_image(img, d):
+    """Image -> directory of raw regions + hdr.json for the stdlib-only board runner (spinner/board.py)."""
+    os.makedirs(d, exist_ok=True)
+    for k, (_, b) in enumerate(img.regions):
+        with open(os.path.join(d, f'r{k}.bin'), 'wb') as f:
+            f.write(bytes(b))
+    with open(os.path.join(d, 'hdr.json'), 'w') as f:
+        json.dump(dict(bases=[b for b, _ in img.regions], prog_base=img.prog_base, w_base=W_BASE, kv_base=KV_BASE,
+                       regs={str(k): v for k, v in img.regs.items()}, meta=img.meta), f, default=int)
 
 
 def load_image(path):
@@ -109,8 +121,13 @@ def main():
     ap.add_argument('--tokenizer', default='')
     ap.add_argument('--n', type=int, default=16)
     ap.add_argument('--board', default='', help='REGS,IMG,KV physical addresses, e.g. 0xA0000000,0x60000000,0x70000000')
+    ap.add_argument('--export', default='', help='write DIR for spinner/board.py (raw regions + hdr.json) and exit')
     a = ap.parse_args()
     img = load_image(a.image)
+    if a.export:
+        export_image(img, a.export)
+        print(f'exported {len(img.regions)} regions to {a.export}')
+        return
     tok = None
     if a.tokenizer:
         from transformers import AutoTokenizer

@@ -1,0 +1,21 @@
+# Compiler, reference and runtime tests (Linux only, cheap).
+name: python
+on:
+  push:
+    branches: [main]
+    paths: ['compiler/**', 'spinner/**', 'sim/configs/**', '.github/workflows/python.yml']
+  workflow_dispatch:
+concurrency:
+  group: python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install numpy pytest transformers && pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: python -m pytest -q compiler/tests

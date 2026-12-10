@@ -78,7 +78,11 @@ fn show_plan(ui: &AppWindow, p: &Value) {
     let lmax = best.log10() + 0.3;
     let rows: Vec<PerfRow> = perf.iter().map(|r| {
         let hw = s(r, "hw");
-        let name = hw.split(" (").next().unwrap_or(&hw).to_string();
+        let mut name = hw.split(" (").next().unwrap_or(&hw).to_string();
+        // presets that differ only inside the parentheses keep their last word (chip conservative / aggressive)
+        if let Some(tag) = hw.strip_suffix(')').and_then(|h| h.rsplit(", ").next()).filter(|t| t.chars().all(char::is_alphabetic)) {
+            name = format!("{name}, {tag}");
+        }
         let busy = r.get("busy").and_then(Value::as_object)
             .map(|b| b.iter().map(|(k, v)| format!("{k} {}%", v)).collect::<Vec<_>>().join("   ")).unwrap_or_default();
         PerfRow {
