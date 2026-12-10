@@ -60,6 +60,7 @@ async def read_sp(dut, a, n):
     out = []
     for k in range(a, a + n):
         dut.h_addr.value = k
+        await RisingEdge(dut.clk)                         # synchronous scratchpad: data after the next edge
         await ReadOnly()
         v = dut.h_rdata.value
         out.append(int(v) if v.is_resolvable else -1)    # never-written (X) words read as -1
@@ -108,9 +109,10 @@ async def tiny_llama_tokens(dut):
                                       f'rtl {full[base + k0]:#010x} ref {ref[base + k0]:#010x}')
             assert not bad, f'pos {pos}: {len(bad)} of {V} logits differ, first {bad[:5]}'
         if pos == len(TOKENS) - 1:   # cycle profile of the last token, grouped by unit
-            pf = [int(dut.core.perf[k].value) for k in range(19)]
-            grp = {'fetch+decode': pf[1] + pf[2] + pf[9], 'gemv (stream)': pf[3], 'vpu': pf[4], 'kv': pf[5],
-                   'rows': pf[6] + pf[7] + pf[10], 'argmax wr': pf[8], 'scan': sum(pf[11:19])}
+            pf = [int(dut.core.perf[k].value) for k in range(29)]   # indices = snape_core st_t order
+            grp = {'fetch+decode': pf[1] + pf[2] + pf[9] + pf[19], 'gemv (stream)': pf[3] + pf[20], 'vpu': pf[4],
+                   'kv': pf[5], 'rows': pf[6] + pf[7] + pf[10] + pf[21] + pf[24], 'argmax wr': pf[8],
+                   'scan': sum(pf[11:19]) + pf[22] + pf[23] + sum(pf[25:29])}
             tot = sum(grp.values())
             dut._log.info('PROFILE ' + ', '.join(f'{k} {v} ({100 * v / tot:.0f}%)' for k, v in grp.items() if v)
                           + f' | total {tot}, instr {pf[2]}, weight beats {int(dut.core.wbeats.value)}'
@@ -122,8 +124,7 @@ def test_snape_core(argmax=False, model='llama', bisect=False, at=0):
     from cocotb_tools.runner import get_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     _, hexfile = build(argmax, model)
-    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'smath_log.sv', 'a16_quant.sv',
-            'mac_block_dot.sv', 'stream_lane.sv', 'stream_engine.sv', 'vpu_core.sv', 'kv_unit.sv', 'snape_core.sv']
+    srcs = sorted(p.name for p in (ROOT / 'rtl').glob('*.sv') if p.name != 'snape_axi.sv')   # every RTL module
     runner = get_runner('icarus')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs] + [ROOT / 'tb' / 'snape_top.sv'], hdl_toplevel='snape_top',
                  includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / f'snape_core_{model}', timescale=('1ns', '1ps'),

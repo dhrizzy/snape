@@ -23,8 +23,14 @@ module kv_top #(parameter int SPW = 8192, parameter int MEMB = 8192) (
     logic         sp_we, rd_valid, wr_valid;
     logic [39:0]  rd_addr, wr_addr;
     logic [127:0] wr_data;
+    logic [31:0]  sp_q;                          // synchronous scratchpad reads, as spad.sv
+    logic [127:0] sp_q4;
+    always_ff @(posedge clk) begin
+        sp_q  <= sp[sp_raddr];
+        sp_q4 <= {sp[sp_raddr + 18'd3], sp[sp_raddr + 18'd2], sp[sp_raddr + 18'd1], sp[sp_raddr]};
+    end
     kv_unit u (.clk, .rst_n, .cmd_valid, .op, .a, .b, .n, .hd, .g, .addr, .busy,
-               .sp_raddr, .sp_rdata(sp[sp_raddr]), .sp_we, .sp_waddr, .sp_wdata,
+               .sp_raddr, .sp_rdata(sp_q), .sp_rdata4(sp_q4), .sp_we, .sp_waddr, .sp_wdata,
                .rd_valid, .rd_addr, .rd_done(rd_valid), .rd_data(mem[rd_addr[19:4]]),
                .wr_valid, .wr_addr, .wr_data, .wr_done(wr_valid));
     assign h_sp_rdata  = sp[h_sp_addr];

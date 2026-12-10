@@ -44,19 +44,18 @@ async def lane0_matches_reference_gemv(dut):
     for fmt, rows, cols in CASES:
         dut.rst_n.value = 0
         dut.beat_valid.value = 0
-        dut.x_we.value = 0
+        dut.xq_we.value = dut.xf_we.value = 0
         await RisingEdge(dut.clk)
         dut.rst_n.value = 1
         w = rng.normal(size=(rows, cols)).astype(F32)
         x = (rng.normal(size=cols) * np.where(rng.random(cols) < 0.03, 40, 1)).astype(F32)
         packed, y, q, d, nsb = reference(fmt, w, x)
         for k in range(len(q)):                                   # load the A16 activation blocks
-            dut.x_we.value, dut.x_addr.value = 1, k
+            dut.xq_we.value, dut.xq_addr.value = 1, k
             dut.x_q.value = int.from_bytes(q[k].astype('<i2').tobytes(), 'little')
             dut.x_d.value = int(np.asarray(d[k], F32).view(np.uint32))
-            dut.x_f.value = 0
             await RisingEdge(dut.clk)
-        dut.x_we.value = 0
+        dut.xq_we.value = 0
         dut.w_fmt.value, dut.nsb.value = int(fmt == W8), nsb
         rb = row_bytes(fmt, cols)
         lane_rows = list(range(0, rows, 4))                       # lane 0's row-set: rows 0, 4, 8, ...
@@ -88,8 +87,8 @@ pyrng = random.Random(9)
 def test_stream_lane():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp_conv.sv', 'mac_block_dot.sv', 'stream_lane.sv')],
-                 hdl_toplevel='stream_lane', build_dir=ROOT / 'build' / 'stream_lane', timescale=('1ns', '1ps'),
+    runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp_conv.sv', 'fp_pipe.sv', 'mac_block_dot.sv', 'stream_lane.sv')],
+                 hdl_toplevel='stream_lane', includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / 'stream_lane', timescale=('1ns', '1ps'),
                  always=True)
     runner.test(hdl_toplevel='stream_lane', test_module='test_stream_lane', test_dir=Path(__file__).parent)
 

@@ -96,9 +96,9 @@ async def gemv_matches_reference(dut):
 def test_stream_engine():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    srcs = ('fp32.sv', 'fp32_div.sv', 'fp_conv.sv', 'a16_quant.sv', 'mac_block_dot.sv', 'stream_lane.sv',
+    srcs = ('fp32.sv', 'fp_pipe.sv', 'fp_conv.sv', 'a16_quant.sv', 'mac_block_dot.sv', 'stream_lane.sv',
             'stream_engine.sv')
-    runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='stream_engine',
+    runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='stream_engine', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'stream_engine', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='stream_engine', test_module='test_stream_engine', test_dir=Path(__file__).parent)
 

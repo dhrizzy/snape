@@ -24,6 +24,7 @@ module snape_core #(parameter int SPW = 16384) (
     // stream engine lane ports
     output logic [3:0]    m_req_valid,
     output logic [39:0]   m_req_addr [4],
+    output logic [7:0]    m_req_run [4],
     input  logic [3:0]    m_req_ready,
     input  logic [3:0]    m_rsp_valid,
     input  logic [127:0]  m_rsp_data [4],
@@ -38,6 +39,7 @@ module snape_core #(parameter int SPW = 16384) (
         GEMV = 8'h20, KVDOT = 8'h21, KVAXPY = 8'h22, KVSTORE = 8'h23, LOADROW = 8'h26, LDS = 8'h0F,
         STOREROW = 8'h27, STSCAN = 8'h28;
     localparam logic [7:0] F_ACC = 8'h01, F_ARGMAX = 8'h02, F_SCALE = 8'h10;
+    `include "fp_lat.svh"
 
     // ---------------- registers and decode
     logic [63:0]  R [16];
@@ -62,34 +64,48 @@ module snape_core #(parameter int SPW = 16384) (
     wire  [63:0]  Rra = R[ra], Rrb = R[rb];
     wire  [39:0]  maddr = 40'(Rrb + 64'(imm));
 
+    // (new states go at the end: tb/test_snape_core.py groups the per-state perf counters by index)
     typedef enum logic [4:0] {IDLE, FETCH, EXEC, WAIT_SE, WAIT_VPU, WAIT_KV, ROW_D, ROW_S, ARG_WR, FIN, ROW_W,
-        SC_LD, SC_DT, SC_DA, SC_ROW, SC_RD, SC_EL, SC_WR, SC_RED} st_t;
+        SC_LD, SC_DT, SC_DA, SC_ROW, SC_RD, SC_EL, SC_WR, SC_RED, RD1, GDRAIN, ROW_W2, SC_DA2, SC_ROW2, RDRAIN,
+        SC_UW, SC_EW, SC_AW, SC_TW} st_t;
     st_t st;
 
-    // ---------------- scratchpad (inside vpu_core) port mux
+    // ---------------- scratchpad (inside vpu_core) port mux: synchronous reads, data the cycle after s_raddr
     logic        s_we;
-    logic [17:0] s_addr;
+    logic [17:0] s_addr, s_raddr;                                // write address, read address
     logic [31:0] s_wdata, s_rdata;
-    logic [127:0] s_rdata4, s_rdata4_q;
-    always_ff @(posedge clk) s_rdata4_q <= s_rdata4;            // stream engine x reads see data next cycle
+    logic [127:0] s_rdata4;
 
     // ---------------- VPU
     logic vpu_go, vpu_busy;
     vpu_core #(.SPW(SPW)) vpu (.clk, .rst_n, .cmd_valid(vpu_go), .op, .flags, .a(fa), .b(fb), .c(fc),
         .n(18'(imm[17:0]) + 18'(Rra)), .rows(aux), .par({imm[31:18], 4'b0000}), .busy(vpu_busy),
-        .h_we(s_we), .h_addr(s_addr), .h_wdata(s_wdata), .h_rdata(s_rdata), .h_rdata4(s_rdata4));
+        .h_we(s_we), .h_addr(s_addr), .h_raddr(s_raddr), .h_wdata(s_wdata), .h_rdata(s_rdata), .h_rdata4(s_rdata4));
 
     // ---------------- stream engine (GEMV)
     logic        se_go, se_done, se_xen, se_yv;
     logic [17:0] se_xaddr, se_yrow;
     logic [31:0] se_ydata, wb_sum;
     stream_engine se (.clk, .rst_n, .start(se_go), .w_fmt(fmt), .rows((flags & F_SCALE) ? fc : 18'(fc + 18'(Rra))),
-        .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata4_q),
-        .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
+        .cols({aux[10:0], 5'b0}), .base(maddr), .x_rd_en(se_xen), .x_rd_addr(se_xaddr), .x_rd_data(s_rdata4),
+        .m_req_valid, .m_req_addr, .m_req_run, .m_req_ready, .m_rsp_valid, .m_rsp_data,
         .y_valid(se_yv), .y_row(se_yrow), .y_data(se_ydata), .done(se_done));
     logic [31:0] scale_w, wb_scaled;
-    fp32_mul wm (.a(se_ydata), .b(scale_w), .y(wb_scaled));        // SCALE: y = old + (W x) * p
-    fp32_add wa (.a(s_rdata), .b((flags & F_SCALE) ? wb_scaled : se_ydata), .y(wb_sum));   // ACC: y = old + W x
+    // GEMV write-back pipeline: the SCALE multiply starts with the result, the old y[row] (read that same cycle) is
+    // aligned to it, then ACC / SCALE add: y = old + (W x) [* p]. LM + LA cycles from result to scratchpad.
+    localparam int LWB = LM + LA;
+    wire         y_in = st == WAIT_SE && se_yv && !(flags & F_ARGMAX);
+    logic [31:0] y_m, old_m, wb_y;
+    logic [17:0] wb_row;
+    logic [LWB-1:0] wb_sr;
+    fmul wm (.clk, .a(se_ydata), .b(scale_w), .y(wb_scaled));
+    dly #(32, LM)     dym (.clk, .d(se_ydata), .q(y_m));
+    dly #(32, LM - 1) dol (.clk, .d(s_rdata), .q(old_m));             // old y arrives one cycle after its read
+    fadd wa (.clk, .a(old_m), .b((flags & F_SCALE) ? wb_scaled : y_m), .y(wb_sum));
+    dly #(32, LA)     dyw (.clk, .d(y_m), .q(wb_y));
+    dly #(18, LWB)    drw (.clk, .d(se_yrow), .q(wb_row));
+    always_ff @(posedge clk or negedge rst_n) if (!rst_n) wb_sr <= '0; else wb_sr <= {wb_sr[LWB-2:0], y_in};
+    wire         wb_v = wb_sr[LWB-1];
     logic [31:0] amax, idx_f;
     logic [17:0] aidx;
     logic        ahave;
@@ -103,7 +119,7 @@ module snape_core #(parameter int SPW = 16384) (
     logic [127:0] kv_wrdata;
     kv_unit kv (.clk, .rst_n, .cmd_valid(kv_go), .op, .a(fa), .b(fb), .n(fc + 18'(Rra)),
         .hd({aux[4:0], 5'b0}), .g(5'(aux[11:8]) + 5'd1), .addr(maddr), .busy(kv_busy),
-        .sp_raddr(kv_raddr), .sp_rdata(s_rdata), .sp_we(kv_spwe), .sp_waddr(kv_waddr), .sp_wdata(kv_wdata),
+        .sp_raddr(kv_raddr), .sp_rdata(s_rdata), .sp_rdata4(s_rdata4), .sp_we(kv_spwe), .sp_waddr(kv_waddr), .sp_wdata(kv_wdata),
         .rd_valid(kv_rdv), .rd_addr(kv_rdaddr), .rd_done(kv_rdv), .rd_data(mr_data),
         .wr_valid(kv_wrv), .wr_addr(kv_wraddr), .wr_data(kv_wrdata), .wr_done(kv_wrv));
 
@@ -114,10 +130,17 @@ module snape_core #(parameter int SPW = 16384) (
     logic [39:0]  r_data_addr, r_scale_addr;
     logic [7:0]   rq;
     logic [15:0]  rd16;
-    logic [31:0]  rq_f, rd_f, rval;
-    int28_to_fp32 rc1 (.v(28'($signed(rq))), .y(rq_f));
-    fp16_to_fp32  rc2 (.h(rd16), .y(rd_f));
-    fp32_mul      rmu (.a(rq_f), .b(rd_f), .y(rval));
+    logic [31:0]  rq_c, rd_c, rq_f, rd_f, rval;
+    int28_to_fp32 rc1 (.v(28'($signed(rq))), .y(rq_c));
+    fp16_to_fp32  rc2 (.h(rd16), .y(rd_c));
+    dly #(32, 2)  drq (.clk, .d(rq_c), .q(rq_f));                    // conversions + a retimed register
+    dly #(32, 2)  drd (.clk, .d(rd_c), .q(rd_f));
+    fmul          rmu (.clk, .a(rq_f), .b(rd_f), .y(rval));          // W4 / W8 element = q * d, written LRV later
+    localparam int LRV = 2 + LM;
+    logic [LRV-1:0] rv_sr;
+    logic [17:0]  rv_a;
+    always_ff @(posedge clk or negedge rst_n) if (!rst_n) rv_sr <= '0; else rv_sr <= {rv_sr[LRV-2:0], st == ROW_S};
+    dly #(18, LRV) dra (.clk, .d(fa + ri), .q(rv_a));
     always_comb begin
         case (fmt)
             2'd3:    r_data_addr = raddr0 + 40'(ri >> 2) * 40'd16;
@@ -141,40 +164,46 @@ module snape_core #(parameter int SPW = 16384) (
     logic [1:0]  sc_e;
     wire  [17:0] sc_rows = {aux[7:0], 4'b0}, sc_cols = {aux[15:8], 4'b0}, sc_ci = sc_c + 18'(sc_e);
     wire  [39:0] sc_ba = raddr0 + ((40'(sc_h) * 40'(sc_rows) + 40'(sc_r)) * 40'(sc_cols) + 40'(sc_c)) * 40'd4;
+    // pipelined: an element issues per cycle in SC_EL; S' lands LM + LA later (into sbeat), S'*C is folded into lane
+    // col mod 16 another LM + LA later (a lane recurs every 16 elements = 4 beats). Row end: pipelined 16 -> 1 tree.
     wire  [31:0] sc_old = rbeat[32 * sc_e +: 32], sc_b = bc[sc_ci], sc_cv = bc[sc_cols + sc_ci];
-    wire  [31:0] sc_accl = sc_acc[sc_ci[3:0]];
-    logic [31:0] sc_xu, sc_p1, sc_p2, sc_new, sc_p3, sc_accn, t8 [8], t4 [4], t2 [2], t1;
-    fp32_mul sm1 (.a(s_rdata), .b(sc_dt), .y(sc_xu));             // u = x * dt
-    fp32_mul sm2 (.a(sc_da), .b(sc_old), .y(sc_p1));
-    fp32_mul sm3 (.a(sc_u), .b(sc_b), .y(sc_p2));
-    fp32_add sa1 (.a(sc_p1), .b(sc_p2), .y(sc_new));               // S' = dA*S + u*B
-    fp32_mul sm4 (.a(sc_new), .b(sc_cv), .y(sc_p3));
-    fp32_add sa2 (.a(sc_accl), .b(sc_p3), .y(sc_accn));
-    for (genvar g = 0; g < 8; g++) begin : g_t8 fp32_add a (.a(sc_acc[2 * g]), .b(sc_acc[2 * g + 1]), .y(t8[g])); end
-    for (genvar g = 0; g < 4; g++) begin : g_t4 fp32_add a (.a(t8[2 * g]), .b(t8[2 * g + 1]), .y(t4[g])); end
-    for (genvar g = 0; g < 2; g++) begin : g_t2 fp32_add a (.a(t4[2 * g]), .b(t4[2 * g + 1]), .y(t2[g])); end
-    fp32_add st1 (.a(t2[0]), .b(t2[1]), .y(t1));
+    logic [31:0] sc_xu, sc_p1, sc_p2, sc_new, sc_p3, sc_accn, sc_cvd, t8 [8], t4 [4], t2 [2], t1, sbeat_d;
+    logic [127:0] sbeat;                                           // S' of the current beat, written in SC_WR
+    localparam int LS1 = LM + LA, LS2 = 2 * (LM + LA);             // element issue -> S' / -> lane fold result
+    logic [LS2-1:0] se_sr;                                         // element valid
+    logic [1:0]  se_e1;
+    logic [3:0]  se_l2;
+    always_ff @(posedge clk or negedge rst_n) if (!rst_n) se_sr <= '0; else se_sr <= {se_sr[LS2-2:0], st == SC_EL};
+    dly #(2, LS1) dse (.clk, .d(sc_e), .q(se_e1));
+    dly #(4, LS1 + LM) dsl (.clk, .d(sc_ci[3:0]), .q(se_l2));
+    fmul sm1 (.clk, .a(s_rdata), .b(sc_dt), .y(sc_xu));                  // u = x * dt
+    fmul sm2 (.clk, .a(sc_da), .b(sc_old), .y(sc_p1));
+    fmul sm3 (.clk, .a(sc_u), .b(sc_b), .y(sc_p2));
+    fadd sa1 (.clk, .a(sc_p1), .b(sc_p2), .y(sc_new));                   // S' = dA*S + u*B
+    dly #(32, LS1) dcv (.clk, .d(sc_cv), .q(sc_cvd));
+    fmul sm4 (.clk, .a(sc_new), .b(sc_cvd), .y(sc_p3));
+    fadd sa2 (.clk, .a(sc_acc[se_l2]), .b(sc_p3), .y(sc_accn));          // lane + S'*C
+    logic [3:0]  se_l3;
+    dly #(4, LA) dsl3 (.clk, .d(se_l2), .q(se_l3));
+    for (genvar g = 0; g < 8; g++) begin : g_t8 fadd a (.clk, .a(sc_acc[2 * g]), .b(sc_acc[2 * g + 1]), .y(t8[g])); end
+    for (genvar g = 0; g < 4; g++) begin : g_t4 fadd a (.clk, .a(t8[2 * g]), .b(t8[2 * g + 1]), .y(t4[g])); end
+    for (genvar g = 0; g < 2; g++) begin : g_t2 fadd a (.clk, .a(t4[2 * g]), .b(t4[2 * g + 1]), .y(t2[g])); end
+    fadd st1 (.clk, .a(t2[0]), .b(t2[1]), .y(t1));
+    logic [7:0]  sc_w;                                             // scan wait counter
 
     // ---------------- scratchpad / memory port muxing
     logic [127:0] wbn;    // STOREROW: beat being assembled
     always_comb begin
         wbn = rbeat; wbn[32 * ri[1:0] +: 32] = s_rdata;
-        s_we = 0; s_addr = h_addr; s_wdata = h_wdata;
+        s_we = 0; s_addr = h_addr; s_raddr = h_addr; s_wdata = h_wdata;
         mr_valid = 0; mr_addr = 0; mw_valid = 0; mw_addr = 0; mw_data = 0;
         case (st)
             IDLE:    s_we = h_we;
-            EXEC:    s_addr = (op == LDS) ? fa : 18'(Rra);   // LDS word / GEMV SCALE weight word
+            EXEC:    s_raddr = (op == LDS) ? fa : 18'(Rra);  // LDS word / GEMV SCALE weight word (used in RD1)
             FETCH:   begin mr_valid = 1; mr_addr = prog_base + 40'(pc) * 40'd16; end
-            WAIT_SE: begin
-                if (se_xen) s_addr = fb + se_xaddr;            // x index -> scratch address
-                else if (se_yv) begin
-                    s_addr  = fa + se_yrow;
-                    s_we    = !(flags & F_ARGMAX);
-                    s_wdata = (flags & (F_ACC | F_SCALE)) ? wb_sum : se_ydata;
-                end
-            end
+            WAIT_SE: s_raddr = se_xen ? fb + se_xaddr : fa + se_yrow;   // x loads; old y for ACC / SCALE
             WAIT_KV: begin
-                s_addr = kv_spwe ? kv_waddr : kv_raddr; s_we = kv_spwe; s_wdata = kv_wdata;
+                s_raddr = kv_raddr; s_addr = kv_waddr; s_we = kv_spwe; s_wdata = kv_wdata;
                 mr_valid = kv_rdv; mr_addr = kv_rdaddr;
                 mw_valid = kv_wrv; mw_addr = kv_wraddr; mw_data = kv_wrdata;
             end
@@ -182,22 +211,22 @@ module snape_core #(parameter int SPW = 16384) (
                 mr_valid = 1; mr_addr = r_data_addr;
                 if (fmt == 2'd3) begin s_we = 1; s_addr = fa + ri; s_wdata = mr_data[32 * ri[1:0] +: 32]; end
             end
-            ROW_S:  begin mr_valid = 1; mr_addr = r_scale_addr; s_we = 1; s_addr = fa + ri; s_wdata = rval; end
+            ROW_S:  begin mr_valid = 1; mr_addr = r_scale_addr; end
             ARG_WR: begin s_we = 1; s_addr = fa + ri; s_wdata = ri == 0 ? amax : idx_f; end
             // shortcut: STOREROW writes whole beats, so n must be a multiple of 4 (true for conv rows); else add byte enables
-            ROW_W:  begin
-                s_addr = fb + ri;
-                if (ri[1:0] == 2'd3 || ri + 1 >= rn) begin mw_valid = 1; mw_addr = raddr0 + 40'(ri >> 2) * 40'd16; mw_data = wbn; end
-            end
-            SC_LD:  s_addr = fc + sc_k;
-            SC_DT:  s_addr = 18'(Rra) + 18'(sc_h);
-            SC_DA:  s_addr = 18'(Rra) + 18'(flags) + 18'(sc_h);
-            SC_ROW: s_addr = fb + 18'(sc_h) * sc_rows + sc_r;
+            ROW_W:  s_raddr = fb + ri;
+            ROW_W2: if (ri[1:0] == 2'd3 || ri + 1 >= rn) begin mw_valid = 1; mw_addr = raddr0 + 40'(ri >> 2) * 40'd16; mw_data = wbn; end
+            SC_LD:  s_raddr = fc + sc_k;
+            SC_DT:  s_raddr = 18'(Rra) + 18'(sc_h);
+            SC_DA:  s_raddr = 18'(Rra) + 18'(flags) + 18'(sc_h);
+            SC_ROW: s_raddr = fb + 18'(sc_h) * sc_rows + sc_r;
             SC_RD:  begin mr_valid = 1; mr_addr = sc_ba; end
-            SC_WR:  begin mw_valid = 1; mw_addr = sc_ba; mw_data = rbeat; end
-            SC_RED: begin s_we = 1; s_addr = fa + 18'(sc_h) * sc_rows + sc_r; s_wdata = t1; end
+            SC_WR:  begin mw_valid = 1; mw_addr = sc_ba; mw_data = sbeat; end
+            SC_RED: begin s_we = 1; s_addr = fa + 18'(sc_h) * sc_rows + sc_r; s_wdata = t1; end   // tree settled
             default: ;
         endcase
+        if (wb_v) begin s_we = 1; s_addr = fa + wb_row; s_wdata = (flags & (F_ACC | F_SCALE)) ? wb_sum : wb_y; end
+        if (rv_sr[LRV-1]) begin s_we = 1; s_addr = rv_a; s_wdata = rval; end          // LOADROW W4 / W8 element
     end
     assign h_rdata = s_rdata;
 
@@ -230,12 +259,17 @@ module snape_core #(parameter int SPW = 16384) (
         if (st == IDLE && start) xload <= 0;
         else if (se.st == 2'd1) xload <= xload + 1;
 
+    always_ff @(posedge clk) begin
+        if (se_sr[LS1 - 1]) sbeat[32 * se_e1 +: 32] <= sc_new;
+    end
+
     // ---------------- control
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             st <= IDLE; done <= 0; vpu_go <= 0; se_go <= 0; kv_go <= 0; next_token <= 32'hFFFFFFFF;
         end else begin
             done <= 0; vpu_go <= 0; se_go <= 0; kv_go <= 0;
+            if (se_sr[LS2 - 1]) sc_acc[se_l3] <= sc_accn;                 // scan lane fold lands
             case (st)
                 IDLE: if (start) begin
                     for (int k = 0; k < 16; k++) R[k] <= 64'd0;
@@ -258,8 +292,7 @@ module snape_core #(parameter int SPW = 16384) (
                         MINI: if (ra != 0) R[ra] <= (rr(rb) < sx) ? rr(rb) : sx;
                         LOOP: begin if (ra != 0) R[ra] <= rr(ra) - 1; if (rr(ra) - 1 != 0) pc <= imm; end
                         BNZ:  if (rr(ra) != 0) pc <= imm;
-                        GEMV: begin se_go <= 1; ahave <= 0; scale_w <= s_rdata; st <= WAIT_SE; end
-                        LDS:  if (ra != 0) R[ra] <= f2i(s_rdata);
+                        GEMV, LDS: st <= RD1;                // scratchpad word arrives next cycle
                         KVDOT, KVAXPY, KVSTORE: begin kv_go <= 1; st <= WAIT_KV; end
                         LOADROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_D; end
                         STOREROW: begin raddr0 <= maddr; rn <= fc + 18'(rr(ra)); ri <= 0; st <= ROW_W; end
@@ -267,6 +300,8 @@ module snape_core #(parameter int SPW = 16384) (
                         default: if (op >= 8'h40) begin vpu_go <= 1; st <= WAIT_VPU; end
                     endcase
                 end
+                RD1: if (op == LDS) begin if (ra != 0) R[ra] <= f2i(s_rdata); st <= FETCH; end
+                     else begin se_go <= 1; ahave <= 0; scale_w <= s_rdata; st <= WAIT_SE; end
                 WAIT_VPU: if (!vpu_go && !vpu_busy) st <= FETCH;
                 WAIT_KV:  if (!kv_go && !kv_busy) st <= FETCH;
                 WAIT_SE: begin
@@ -274,10 +309,11 @@ module snape_core #(parameter int SPW = 16384) (
                         if (!ahave || fgt(se_ydata, amax) || (feq(se_ydata, amax) && se_yrow < aidx)) begin
                             amax <= se_ydata; aidx <= se_yrow; ahave <= 1;
                         end
-                    if (se_done) begin
-                        if (flags & F_ARGMAX) begin ri <= 0; st <= ARG_WR; end
-                        else st <= FETCH;
-                    end
+                    if (se_done) st <= GDRAIN;
+                end
+                GDRAIN: if (wb_sr == '0) begin             // last write-back has landed
+                    if (flags & F_ARGMAX) begin ri <= 0; st <= ARG_WR; end
+                    else st <= FETCH;
                 end
                 ARG_WR: begin
                     ri <= ri + 1;
@@ -291,23 +327,40 @@ module snape_core #(parameter int SPW = 16384) (
                 end
                 ROW_S: begin
                     ri <= ri + 1;
-                    if (ri + 1 >= rn) st <= FETCH;
+                    if (ri + 1 >= rn) st <= RDRAIN;
                     else st <= ROW_D;
                 end
-                ROW_W: begin rbeat <= wbn; ri <= ri + 1; if (ri + 1 >= rn) st <= FETCH; end
-                SC_LD: begin bc[sc_k] <= s_rdata; sc_k <= sc_k + 1; if (sc_k + 1 >= 2 * sc_cols) st <= SC_DT; end
-                SC_DT: begin sc_dt <= s_rdata; st <= SC_DA; end
-                SC_DA: begin sc_da <= s_rdata; sc_r <= 0; st <= SC_ROW; end
-                SC_ROW: begin
-                    sc_u <= sc_xu; sc_c <= 0; st <= SC_RD;
-                    for (int k = 0; k < 16; k++) sc_acc[k] <= 32'd0;
+                RDRAIN: if (rv_sr == '0) st <= FETCH;       // dequantised elements written
+                ROW_W: st <= ROW_W2;
+                ROW_W2: begin rbeat <= wbn; ri <= ri + 1; if (ri + 1 >= rn) st <= FETCH; else st <= ROW_W; end
+                SC_LD: begin                               // sc_k = 0..2*cols: word sc_k-1 arrives while sc_k is addressed
+                    if (sc_k != 0) bc[sc_k - 18'd1] <= s_rdata;
+                    sc_k <= sc_k + 1;
+                    if (sc_k == 2 * sc_cols) st <= SC_DT;
                 end
+                SC_DT: st <= SC_DA;
+                SC_DA: begin sc_dt <= s_rdata; st <= SC_DA2; end
+                SC_DA2: begin sc_da <= s_rdata; sc_r <= 0; st <= SC_ROW; end
+                SC_ROW: st <= SC_ROW2;
+                SC_ROW2: begin sc_w <= 8'(LM - 1); st <= SC_UW; end           // u = x * dt in flight
+                SC_UW: if (sc_w != 0) sc_w <= sc_w - 8'd1;
+                       else begin
+                           sc_u <= sc_xu; sc_c <= 0; st <= SC_RD;
+                           for (int k = 0; k < 16; k++) sc_acc[k] <= 32'd0;
+                       end
                 SC_RD: begin rbeat <= mr_data; sc_e <= 0; st <= SC_EL; end
                 SC_EL: begin
-                    rbeat[32 * sc_e +: 32] <= sc_new; sc_acc[sc_ci[3:0]] <= sc_accn; sc_e <= sc_e + 1;
-                    if (sc_e == 2'd3) st <= SC_WR;
+                    sc_e <= sc_e + 1;
+                    if (sc_e == 2'd3) begin sc_w <= 8'(LS1); st <= SC_EW; end
                 end
-                SC_WR: begin sc_c <= sc_c + 4; if (sc_c + 4 >= sc_cols) st <= SC_RED; else st <= SC_RD; end
+                SC_EW: if (sc_w != 0) sc_w <= sc_w - 8'd1; else st <= SC_WR;  // the 4 S' are in sbeat
+                SC_WR: begin
+                    sc_c <= sc_c + 4;
+                    if (sc_c + 4 >= sc_cols) begin sc_w <= 8'(LS1 + 2); st <= SC_AW; end
+                    else st <= SC_RD;
+                end
+                SC_AW: if (sc_w != 0) sc_w <= sc_w - 8'd1; else begin sc_w <= 8'(4 * LA); st <= SC_TW; end   // folds in
+                SC_TW: if (sc_w != 0) sc_w <= sc_w - 8'd1; else st <= SC_RED;                                // tree done
                 SC_RED: begin
                     if (sc_r + 1 < sc_rows) begin sc_r <= sc_r + 1; st <= SC_ROW; end
                     else if (sc_h + 1 < flags) begin sc_h <= sc_h + 1; st <= SC_DT; end

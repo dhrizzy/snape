@@ -94,25 +94,31 @@ def unpack_rows(fmt, buf, rows, cols):
     return b.copy().view('<f4').astype(F32)
 
 
+PSUMS = 4   # spec 3 v2: blocks/beats fold into PSUMS interleaved partial sums so hardware can pipeline its adder
+
+
+def fold_psums(terms):
+    """terms f32 [rows, n] in order -> partial sum k = in-order sum of terms k, k+4, ... from +0, combined at the
+    end as (p0 + p1) + (p2 + p3). Each partial is updated every 4th term, so the accumulator add may take 4 cycles."""
+    p = np.zeros((PSUMS, terms.shape[0]), F32)
+    for b in range(terms.shape[1]):
+        p[b % PSUMS] = p[b % PSUMS] + terms[:, b]
+    return (p[0] + p[1]) + (p[2] + p[3])
+
+
 def dot_q(qw, dw, qx, dx):
-    """Spec 3: exact int32 dot per block, then acc += f32(sum) * (d_w * d_x) in FP32, in block order.
+    """Spec 3: exact int32 dot per block, term_b = f32(sum) * (d_w * d_x) in FP32, folded by fold_psums.
     qw int [rows, nb, 32], dw f32 [rows, nb], qx int [nb, 32], dx f32 [nb] -> f32 [rows]."""
     s = np.einsum('rbk,bk->rb', qw.astype(np.int32), qx.astype(np.int32))
-    acc = np.zeros(len(qw), F32)
-    for b in range(qw.shape[1]):
-        acc = acc + s[:, b].astype(F32) * (dw[:, b] * dx[b])
-    return acc
+    return fold_psums(s.astype(F32) * (dw * dx[None, :]))
 
 
 def dot_w16(w, x):
-    """BF16 GEMV: per 16-byte beat, 8 F32 products summed as a fixed pairwise tree; acc += beat sum in beat order."""
+    """BF16 GEMV: per 16-byte beat, 8 F32 products summed as a fixed pairwise tree; beat sums folded by fold_psums."""
     p = (w * x).reshape(len(w), -1, 8)
     while p.shape[2] > 1:
         p = p[..., 0::2] + p[..., 1::2]
-    acc = np.zeros(len(w), F32)
-    for b in range(p.shape[1]):
-        acc = acc + p[:, b, 0]
-    return acc
+    return fold_psums(p[..., 0])
 
 
 def to_bf16(w):
