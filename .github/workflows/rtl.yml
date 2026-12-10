@@ -15,6 +15,10 @@ on:
         description: 'whole-model core tests (llama gemma granite hybrid), space separated; empty = none'
         type: string
         default: 'llama gemma granite hybrid'
+      bisect:
+        description: 'model tests: binary-search the first diverging instruction instead (debug)'
+        type: boolean
+        default: false
 concurrency:
   group: rtl-${{ github.ref }}
   cancel-in-progress: true
@@ -69,4 +73,4 @@ jobs:
         with:
           python-version: '3.12'
       - if: steps.gate.outputs.run == '1'
-        run: pip install numpy pytest "cocotb>=2.1,<2.2" cocotbext-axi && python tb/test_snape_core.py --${{ matrix.model }}
+        run: pip install numpy pytest "cocotb>=2.1,<2.2" cocotbext-axi && python tb/test_snape_core.py --${{ matrix.model }} ${{ inputs.bisect && '--bisect' || '' }}
