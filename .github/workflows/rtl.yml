@@ -1,0 +1,72 @@
+# RTL tests (cocotb + Icarus from OSS CAD Suite). Pushes to rtl/ or tb/ run the fast unit tests; the long ones
+# (VPU and KV random ops, whole models) run when started by hand, to keep Actions minutes low on this private repo.
+name: rtl
+on:
+  push:
+    branches: [main, v3]
+    paths: ['rtl/**', 'tb/**', '.github/workflows/rtl.yml']
+  workflow_dispatch:
+    inputs:
+      long:
+        description: 'also run test_vpu and test_kv_unit (random ops, long)'
+        type: boolean
+        default: true
+      models:
+        description: 'whole-model core tests (llama gemma granite hybrid), space separated; empty = none'
+        type: string
+        default: 'llama gemma granite hybrid'
+concurrency:
+  group: rtl-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [test_fp32, test_mac_block_dot, test_fp_pipe, test_quant, test_stream_lane, test_stream_engine,
+               test_vpu, test_kv_unit]
+    runs-on: ubuntu-latest
+    steps:
+      - name: skip long tests unless asked
+        id: gate
+        run: |
+          case "${{ matrix.test }}" in
+            test_vpu|test_kv_unit) [ "${{ github.event_name }}" = workflow_dispatch ] && [ "${{ inputs.long }}" = true ] && echo run=1 >> $GITHUB_OUTPUT || echo run=0 >> $GITHUB_OUTPUT ;;
+            *) echo run=1 >> $GITHUB_OUTPUT ;;
+          esac
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == '1'
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+        if: steps.gate.outputs.run == '1'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == '1'
+        with:
+          python-version: '3.12'
+      - if: steps.gate.outputs.run == '1'
+        run: |
+          [ -f tb/${{ matrix.test }}.py ] || { echo "not in this revision"; exit 0; }
+          pip install numpy pytest "cocotb>=2.1,<2.2" cocotbext-axi && python tb/${{ matrix.test }}.py
+
+  models:
+    if: github.event_name == 'workflow_dispatch' && inputs.models != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [llama, gemma, granite, hybrid]
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - name: skip models not asked for
+        id: gate
+        run: case " ${{ inputs.models }} " in *" ${{ matrix.model }} "*) echo run=1 >> $GITHUB_OUTPUT ;; *) echo run=0 >> $GITHUB_OUTPUT ;; esac
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.run == '1'
+      - uses: YosysHQ/setup-oss-cad-suite@v3
+        if: steps.gate.outputs.run == '1'
+      - uses: actions/setup-python@v5
+        if: steps.gate.outputs.run == '1'
+        with:
+          python-version: '3.12'
+      - if: steps.gate.outputs.run == '1'
+        run: pip install numpy pytest "cocotb>=2.1,<2.2" cocotbext-axi && python tb/test_snape_core.py --${{ matrix.model }}
