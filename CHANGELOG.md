@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (2026-12-09): path to the board
+- `rtl/snape_axi.sv`: ZCU102 shell. Weight lanes on 4 AXI read masters (HP0-3) with credit-limited FIFOs; the
+  core's same-cycle control memory port goes over AXI (HPC0) by stopping the core clock (BUFGCE) until each beat
+  lands; AXI-Lite registers for start/status/bases/pos/token/next token/cycle and stall counters/scratchpad.
+- `tb/test_snape_axi.py`: whole tokens through the shell with the image relocated in DDR and random AXI stalls;
+  all four families (Llama, Gemma, Granite MoE, Mamba-2 hybrid) pass, 6 tokens each.
+- Control port: 8-beat burst-filled line buffer, write-through (Llama stalls 10.5K -> 6-8K cycles/token).
+- Spinner host runtime (`spinner/spinner.py`) with `.snp` image files. Real Qwen3-0.6B W8 image (806 MB,
+  1,670 instr/token) through Spinner: "The capital of France is" -> " Paris. The capital of Italy is Rome".
+- `compiler/pm_cli.py` JSON CLI + `app/` desktop app (Rust) for plan/compile/images.
+- `vivado/scripts/build_zcu102.tcl` (block design + bitstream + XSA), not yet run.
+
 ## v0 (2026-12-06): Phase 2 complete, one design runs five model families
 - Snape ISA v0.2 + bit-exact reference machine (`compiler/potionmaster/ref.py`), incl. STDOT/STUPD/STOREROW.
 - Potionmaster: one decoder compiler for Llama, Qwen3, Gemma 3 (sliding window, ring-buffer KV), Granite MoE

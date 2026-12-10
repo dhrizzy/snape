@@ -11,7 +11,8 @@ memory; nothing in the hardware is model-specific.
 | The chip (MPU RTL) | **Snape** | `rtl/`, `vivado/` |
 | Compiler (HF model -> `.mpub` image) | **Potionmaster** | `compiler/potionmaster/` |
 | Quantiser (weights -> Q4_0/Q8_0/BF16, DDR packing) | **HBPrince** | `compiler/potionmaster/hbprince.py` |
-| Host runtime (loads images, runs the token loop) | **Spinner** | planned |
+| Host runtime (loads images, runs the token loop) | **Spinner** | `spinner/spinner.py` |
+| Compiler app (plan, compile, browse images) | **Potionmaster app** | `app/` (Rust desktop UI) + `compiler/pm_cli.py` |
 
 ## Model families (bit-exact reference + Potionmaster, Phase 2)
 
@@ -40,6 +41,7 @@ activation/KV precision on small models (see `context.md`).
 | 4-lane stream engine (whole GEMV) | `rtl/stream_engine.sv` | 4 GEMVs through a random-latency memory model |
 | Vector unit (19 ops incl. RMSNorm, softmax, RoPE, SwiGLU, GeGLU, top-k, softplus) | `rtl/vpu_core.sv` | 200 random instructions vs reference `_exec` |
 | BF16 KV unit (store, grouped dot, combine) | `rtl/kv_unit.sv` | 40 random ops vs reference `_exec` |
+| FPGA shell: AXI DDR masters (4 lanes + control), AXI-Lite registers, clock-gated stall for DDR latency | `rtl/snape_axi.sv` | tiny Llama, Gemma, Granite MoE and Mamba-2 hybrid: 6 tokens each equal the reference, image relocated to DDR 0x8000_0000, AXI RAM with random stalls, driven via registers |
 | Whole core: sequencer + all units (GEMV W4/W8/W16, KV, rows, Mamba-2 scan) | `rtl/snape_core.sv` | tiny Llama, Gemma-style, Granite MoE and Mamba-2 hybrid: all 1003 logits bit-exact, positions 0-5 |
 
 Tests: `tb/test_*.py` (cocotb + Icarus); run with the toolchain from `env.ps1`.
@@ -51,6 +53,8 @@ Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (referen
 | `docs/spec.md` | Architecture and ISA spec |
 | `compiler/` | Potionmaster: bit-exact Snape reference (`potionmaster/ref.py`), formats, ISA encoding, HBPrince, the Llama compiler and `hf_check.py`; `pytest compiler/tests` |
 | `rtl/`, `tb/` | SystemVerilog blocks and their cocotb tests |
-| `vivado/` | FPGA-only sources, constraints, Tcl build scripts |
+| `vivado/` | ZCU102 build (`scripts/build_zcu102.tcl`: PS + 4 HP lanes + HPC0 + HPM0 -> bitstream + XSA) |
+| `spinner/` | Host runtime: `.snp` images, ZCU102 `/dev/mem` backend, reference backend, greedy token loop |
+| `app/` | Potionmaster desktop app (Rust, Windows/macOS/Linux); backend `compiler/pm_cli.py` (JSON CLI) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
 | `context.md` | Project log and decisions |

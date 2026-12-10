@@ -13,3 +13,4 @@ __pycache__/
 sim_build/
 results.xml
 graphify-out/
+app/target/
