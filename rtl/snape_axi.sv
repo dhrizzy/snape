@@ -46,7 +46,7 @@ module snape_axi #(parameter int SPW = 16384, parameter int FD = 16) (
     logic [63:0] prog_base, reg3, reg4;
     logic [31:0] pos_r, tok_r, cycles, stalls, sp_addr;
     logic        start_p, busy, done_s;
-    logic        core_done, ce;
+    logic        core_done, ce, wq_idle;
     logic [31:0] next_token, h_rdata;
     logic        h_we;
     logic [31:0] h_wdata;
@@ -87,7 +87,7 @@ module snape_axi #(parameter int SPW = 16384, parameter int FD = 16) (
             if (s_axil_arready && s_axil_arvalid) begin
                 s_axil_rvalid <= 1;
                 case (s_axil_araddr)
-                    8'h04: s_axil_rdata <= {30'd0, busy, done_s};
+                    8'h04: s_axil_rdata <= {30'd0, busy, done_s && wq_idle};   // done once queued writes reached DDR
                     8'h08: s_axil_rdata <= prog_base[31:0]; 8'h0C: s_axil_rdata <= prog_base[63:32];
                     8'h10: s_axil_rdata <= reg3[31:0];      8'h14: s_axil_rdata <= reg3[63:32];
                     8'h18: s_axil_rdata <= reg4[31:0];      8'h1C: s_axil_rdata <= reg4[63:32];
@@ -137,43 +137,52 @@ module snape_axi #(parameter int SPW = 16384, parameter int FD = 16) (
         .m_req_valid, .m_req_addr, .m_req_ready, .m_rsp_valid, .m_rsp_data,
         .h_we, .h_addr(sp_addr[17:0]), .h_wdata, .h_rdata);
 
-    // ---------------- control port: 8-beat line buffer (burst fill), write-through; stall on miss / until B ----------------
+    // ---------------- control port: 8-beat line buffer (burst fill) + posted write queue; stall only on a miss or a full queue ----------------
     // Instruction fetch, row/scale loads and KV reads are mostly sequential, so one 128-byte line hides most DDR latency.
     logic [127:0] lb [8];
     logic [35:0]  lb_tag;                           // mr_addr[39:7]
-    logic         lb_valid, rd_busy, ar_sent, wdone, wr_busy, aw_done, wd_done;
+    logic         lb_valid, rd_busy, ar_sent, wr_busy, aw_done, wd_done;
     logic [2:0]   rbeat;
+    // posted writes: an 8-entry queue; reads that miss wait until it drains, so DDR is always current for them
+    logic [39:0]  wq_a [8];
+    logic [127:0] wq_d [8];
+    logic [3:0]   wq_w, wq_r;
+    wire          wq_empty = wq_w == wq_r;
+    wire          wq_full  = (wq_w - wq_r) == 4'd8;
+    assign wq_idle = wq_empty;
     wire          hit = lb_valid && lb_tag == 36'(mr_addr[39:7]);
     assign mr_data = lb[mr_addr[6:4]];
-    assign ce = (!mr_valid || hit) && (!mw_valid || wdone);
+    assign ce = (!mr_valid || hit) && (!mw_valid || !wq_full);
     assign m_axi_c_arid = 0; assign m_axi_c_awid = 0;
     assign {m_axi_l0_arid, m_axi_l1_arid, m_axi_l2_arid, m_axi_l3_arid} = '0;
     assign m_axi_c_arlen = 8'd7; assign m_axi_c_arsize = 3'd4; assign m_axi_c_arburst = 2'b01;
     assign m_axi_c_awlen = 0; assign m_axi_c_awsize = 3'd4; assign m_axi_c_awburst = 2'b01;
     assign m_axi_c_wstrb = '1; assign m_axi_c_wlast = 1; assign m_axi_c_rready = 1; assign m_axi_c_bready = 1;
-    assign m_axi_c_araddr = {mr_addr[39:7], 7'd0}; assign m_axi_c_awaddr = mw_addr; assign m_axi_c_wdata = mw_data;
+    assign m_axi_c_araddr = {mr_addr[39:7], 7'd0};
+    assign m_axi_c_awaddr = wq_a[wq_r[2:0]]; assign m_axi_c_wdata = wq_d[wq_r[2:0]];
     assign m_axi_c_arvalid = rd_busy && !ar_sent;
     assign m_axi_c_awvalid = wr_busy && !aw_done;
     assign m_axi_c_wvalid  = wr_busy && !wd_done;
     always_ff @(posedge clk or negedge rst_n) begin
-        if (!rst_n) begin lb_valid <= 0; rd_busy <= 0; ar_sent <= 0; rbeat <= 0; wdone <= 0; wr_busy <= 0; aw_done <= 0; wd_done <= 0; end
+        if (!rst_n) begin lb_valid <= 0; rd_busy <= 0; ar_sent <= 0; rbeat <= 0; wr_busy <= 0; aw_done <= 0; wd_done <= 0; wq_w <= 0; wq_r <= 0; end
         else begin
             if (start_p) lb_valid <= 0;                 // the host may have rewritten DDR between tokens
-            if (mr_valid && !hit && !rd_busy && !ce) begin rd_busy <= 1; lb_valid <= 0; lb_tag <= 36'(mr_addr[39:7]); rbeat <= 0; end
+            if (mr_valid && !hit && !rd_busy && wq_empty && !wr_busy) begin
+                rd_busy <= 1; lb_valid <= 0; lb_tag <= 36'(mr_addr[39:7]); rbeat <= 0;
+            end
             if (m_axi_c_arvalid && m_axi_c_arready) ar_sent <= 1;
             if (m_axi_c_rvalid) begin
                 lb[rbeat] <= m_axi_c_rdata; rbeat <= rbeat + 1;
                 if (m_axi_c_rlast) begin lb_valid <= 1; rd_busy <= 0; ar_sent <= 0; end
             end
-            if (ce) begin
-                wdone <= 0;                             // the core consumes the read and the write on this edge;
-                if (mw_valid && lb_valid && lb_tag == 36'(mw_addr[39:7])) lb[mw_addr[6:4]] <= mw_data;   // after the read
-            end else begin
-                if (mw_valid && !wdone && !wr_busy && (!mr_valid || hit)) begin wr_busy <= 1; aw_done <= 0; wd_done <= 0; end
-                if (m_axi_c_awvalid && m_axi_c_awready) aw_done <= 1;
-                if (m_axi_c_wvalid && m_axi_c_wready) wd_done <= 1;
-                if (m_axi_c_bvalid) begin wdone <= 1; wr_busy <= 0; end
+            if (ce && mw_valid) begin                    // the core's write lands on this edge, after its same-cycle read
+                wq_a[wq_w[2:0]] <= mw_addr; wq_d[wq_w[2:0]] <= mw_data; wq_w <= wq_w + 1;
+                if (lb_valid && lb_tag == 36'(mw_addr[39:7])) lb[mw_addr[6:4]] <= mw_data;
             end
+            if (!wr_busy && !wq_empty && !rd_busy) begin wr_busy <= 1; aw_done <= 0; wd_done <= 0; end
+            if (m_axi_c_awvalid && m_axi_c_awready) aw_done <= 1;
+            if (m_axi_c_wvalid && m_axi_c_wready) wd_done <= 1;
+            if (m_axi_c_bvalid) begin wr_busy <= 0; wq_r <= wq_r + 1; end
         end
     end
 
@@ -197,7 +206,7 @@ module snape_axi #(parameter int SPW = 16384, parameter int FD = 16) (
         wire           empty = wp == rp;
         wire           take  = ce && m_req_valid[j] && m_req_ready[j];
         wire           pop   = ce && !empty;
-        assign m_req_ready[j] = (!lv[j] || lr[j]) && infl < FD;
+        assign m_req_ready[j] = (!lv[j] || lr[j]) && infl < FD && wq_empty;   // lanes never overtake a queued write
         assign m_rsp_valid[j] = !empty;
         assign m_rsp_data[j]  = fifo[rp[AW-1:0]];
         assign rr_o[j] = 1'b1;                 // credits guarantee FIFO space for every outstanding beat

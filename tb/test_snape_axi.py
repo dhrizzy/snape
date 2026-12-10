@@ -4,6 +4,7 @@ backpressure, driven only through AXI-Lite like the host runtime will. ARGMAX to
 Run: python tb/test_snape_axi.py [model]   (needs env.ps1 tools + cocotbext-axi)
 """
 import itertools
+import logging
 import random
 import sys
 from pathlib import Path
@@ -48,6 +49,8 @@ async def tokens_over_axi(dut):
     for r in rams[1:]:   # random stalls on lane address/data channels: lanes must tolerate variable latency
         r.ar_channel.set_pause_generator(itertools.cycle([rng.random() < 0.3 for _ in range(97)]))
         r.r_channel.set_pause_generator(itertools.cycle([rng.random() < 0.3 for _ in range(89)]))
+    for name in ['m_axi_c', 's_axil'] + [f'm_axi_l{j}' for j in range(4)]:   # per-beat logs grew to 260 MB
+        logging.getLogger(f'cocotb.{dut._name}.{name}').setLevel(logging.WARNING)
     host = AxiLiteMaster(bus(AxiLiteBus, dut, 's_axil'), dut.clk, dut.rst_n, reset_active_level=False)
     dut.rst_n.value = 0
     for _ in range(5):

@@ -7,6 +7,7 @@
 - `tb/test_snape_axi.py`: whole tokens through the shell with the image relocated in DDR and random AXI stalls;
   all four families (Llama, Gemma, Granite MoE, Mamba-2 hybrid) pass, 6 tokens each.
 - Control port: 8-beat burst-filled line buffer, write-through (Llama stalls 10.5K -> 6-8K cycles/token).
+- Control port: posted write queue (8 deep; lanes and DONE wait for it to drain). Mamba-2 hybrid 94-98K -> 85-89K cycles/token (stalls ~20K -> 11-13K); all 4 families still PASS 6/6.
 - Spinner host runtime (`spinner/spinner.py`) with `.snp` image files. Real Qwen3-0.6B W8 image (806 MB,
   1,670 instr/token) through Spinner: "The capital of France is" -> " Paris. The capital of Italy is Rome".
 - `compiler/pm_cli.py` JSON CLI + `app/` desktop app (Rust) for plan/compile/images.
