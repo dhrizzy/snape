@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased (2026-12-22): v3 timing-ready RTL
-- Synchronous-read banked scratchpad, pipelined FP library (radix-4 fdiv/fsqrt, pipelined exp/tanh/log/softplus),
+- Synchronous-read banked scratchpad, pipelined FP library (fdiv/fsqrt at 2 bits per stage, pipelined exp/tanh/log/softplus),
   pipelined stream lane, KV unit, VPU and a16 quantiser; `synth_design -retiming` scripts in `vivado/scripts`.
 - Spec 3 v2: GEMV, W16 and KV dot sums fold into 4 interleaved partials ((p0+p1)+(p2+p3)) so the accumulator pipelines.
 - Shell: exact 256-byte AXI bursts sized by the stream engine's run-length hint.
