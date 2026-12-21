@@ -43,17 +43,18 @@ jobs:
             apps/target
             build/pbs
           key: apps-${{ runner.os }}-${{ hashFiles('apps/**/Cargo.toml') }}
+      - name: prepare apps (shared kit, icons, private Python)
+        shell: bash
+        run: |
+          python apps/build.py
+          for a in launcher potionmaster spinner; do (cd apps/$a && npx --yes @tauri-apps/cli@2 icon src-tauri/icon-src.png -o src-tauri/icons) || exit 1; done
       - name: core tests (snapecore, launcher asset picking)
         working-directory: apps
         run: cargo test -p snapecore -p snape-launcher
-      - name: prepare apps (shared kit, icons, private Python)
-        run: python apps/build.py
       - name: build installers
         shell: bash
         run: |
-          for a in launcher potionmaster spinner; do
-            (cd apps/$a && npx --yes @tauri-apps/cli@2 icon src-tauri/icon-src.png -o src-tauri/icons && npx --yes @tauri-apps/cli@2 build) || exit 1
-          done
+          for a in launcher potionmaster spinner; do (cd apps/$a && npx --yes @tauri-apps/cli@2 build) || exit 1; done
       - name: collect
         shell: bash
         run: |

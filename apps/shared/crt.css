@@ -20,6 +20,8 @@
 :root[data-fx="off"] { --glow: none; }
 
 * { box-sizing: border-box; border-radius: 0 !important; }
+[hidden] { display: none !important; }
+.grow { flex: 1; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--g); overflow: hidden; }
 body { font: 22px/1.15 var(--body); text-shadow: var(--glow); user-select: none; -webkit-font-smoothing: none; }
 ::selection { background: var(--g); color: var(--bg); text-shadow: none; }

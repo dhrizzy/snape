@@ -29,6 +29,7 @@ function cauldron(cv) {
       if (y > 18) px(cx - half + 2, top + y, G[0], half * 2 - 4, 1);
     }
     px(cx - rim - 3, top - 2, G[2], (rim + 3) * 2, 3); px(cx - rim - 3, top - 2, G[4], (rim + 3) * 2, 1);   // rim
+    for (let y = 2; y < 9; y++) { const half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((y - 4) / 24, 2))) * rim) - 2; px(cx - half, top + y, y < 4 ? G[2] : G[1], half * 2, 1); }   // brew
     const wob = Math.sin(t / 8) * 1.2;                                   // liquid surface
     for (let x = -rim + 2; x < rim - 2; x++) px(cx + x, top + 1 + Math.round(Math.sin((x + t / 2) / 4) * .8 * (1 + heat) + wob * (x / rim)), G[3]);
     if (Math.random() < .12 + heat * .6) bubbles.push({ x: cx - rim + 6 + Math.random() * (rim * 2 - 12), y: top + 6, r: Math.random() < .3 ? 2 : 1, v: .3 + Math.random() * .5 });
