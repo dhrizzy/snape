@@ -1,35 +1,45 @@
 """Potionmaster JSON CLI: the backend of the desktop app (app/). Every command prints one JSON object on stdout.
 
-    python compiler/pm_cli.py plan    <hf-id | config.json> [--fmt w4|w8|w16] [--ctx N] [--kv8]
-    python compiler/pm_cli.py compile <hf-id>               [--fmt ...] [--ctx N]    -> build/images/*.snp.npz
+    python compiler/pm_cli.py plan    <hf-id> [--fmt w4|w8|w16] [--ctx N] [--kv8]
+    python compiler/pm_cli.py compile <hf-id> [--fmt ...] [--ctx N]       -> $SNAPE_IMAGES (default build/images)
     python compiler/pm_cli.py images
-Errors print {"error": "..."} and exit 1.
+compile also prints {"progress": file, "done": bytes, "total": bytes} lines while downloading.
+Errors print {"error": "..."} and exit 1. No torch/transformers: models are read by compiler/hfio.py.
 """
 import argparse
+import contextlib
+import io
 import json
+import os
 import sys
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+FMTS = {'w4': 0, 'w8': 1, 'w16': 2}
 sys.path.insert(0, str(ROOT / 'compiler'))
 sys.path.insert(0, str(ROOT / 'spinner'))
-IMAGES = ROOT / 'build' / 'images'
+IMAGES = Path(os.environ.get('SNAPE_IMAGES', ROOT / 'build' / 'images'))
 
 
 def plan(model, ctx, fmt, kv8):
-    from perf_run import load_config, shapes
-    from hf_check import FMTS
+    import hfio
     from potionmaster.models import compile_model, COMPILERS
     from potionmaster.perf import ZCU102, CHIP, CHIP_AGGR, report
-    cfg = load_config(model)
-    d = cfg.to_dict()
+    if model.endswith('.json'):   # bare config (sim/configs): shapes need transformers' meta device (dev installs only)
+        from perf_run import load_config, shapes
+        cfg = load_config(model)
+        d, W = cfg.to_dict(), shapes(cfg)
+    else:
+        d, W = hfio.config(model), hfio.shapes(model)
     if d.get('model_type') not in COMPILERS:
         raise ValueError(f"model_type {d.get('model_type')!r} not supported yet; supported: {sorted(COMPILERS)}")
     t0 = time.time()
-    img = compile_model(d, shapes(cfg), ctx, wfmt=FMTS[fmt], dry=True, kv_fmt=0 if kv8 else 2)
+    img = compile_model(d, W, ctx, wfmt=FMTS[fmt], dry=True, kv_fmt=0 if kv8 else 2)
     rows = []
-    for hw, pos, cyc, busy in report(img, (ZCU102, CHIP, CHIP_AGGR), sorted({0, ctx - 1})):
+    with contextlib.redirect_stdout(io.StringIO()):   # report() prints a table; stdout carries only JSON
+        res = report(img, (ZCU102, CHIP, CHIP_AGGR), sorted({0, ctx - 1}))
+    for hw, pos, cyc, busy in res:
         tot = sum(busy.values()) or 1
         rows.append(dict(hw=hw.name, pos=pos, tok_s=round(hw.f_hz / cyc, 1), cycles=int(cyc),
                          busy={k: round(100 * v / tot, 1) for k, v in sorted(busy.items(), key=lambda kv: -kv[1])[:6]}))
@@ -41,16 +51,16 @@ def plan(model, ctx, fmt, kv8):
 
 
 def compile_real(model, ctx, fmt):
-    import torch
-    from transformers import AutoModelForCausalLM
-    from hf_check import FMTS
+    import hfio
     from potionmaster.models import compile_model
     from spinner import save_image
     t0 = time.time()
-    m = AutoModelForCausalLM.from_pretrained(model, dtype=torch.float32).eval()
-    W = {k: v.detach().float().numpy() for k, v in m.state_dict().items()}
-    img = compile_model(m.config.to_dict(), W, ctx, wfmt=FMTS[fmt], lm_argmax=True)
-    img.meta['lm_argmax'] = True
+    say = lambda f, done, total: print(json.dumps(dict(progress=f, done=done, total=total)), flush=True)
+    W = hfio.weights(model, say)
+    hfio.fetch(model, 'tokenizer.json')   # Spinner needs it next to the cached weights
+    print(json.dumps(dict(progress='compiling', done=0, total=0)), flush=True)
+    img = compile_model(hfio.config(model), W, ctx, wfmt=FMTS[fmt], lm_argmax=True)
+    img.meta['lm_argmax'], img.meta['hf'] = True, model
     IMAGES.mkdir(parents=True, exist_ok=True)
     out = IMAGES / f"{model.replace('/', '_')}_{fmt}_ctx{ctx}.snp.npz"
     save_image(img, out)

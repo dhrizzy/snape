@@ -208,6 +208,20 @@ class Machine:
         return None
 
     def _gemv(self, i, fmt, rows, cols, base):
+        sp, y = self.sp, self._gemv_y(i, fmt, rows, cols, base)
+        if i.flags & ARGMAX:   # lanes keep the first max; ties resolve to the lowest row
+            k = int(np.argmax(y))
+            sp[i.a], sp[i.a + 1] = y[k], F32(k)
+            self.next_token = k
+        elif i.flags & SCALE:   # v0.3: y += p * (W x), p = word at R[ra] (= VSCALE then VADD, same roundings)
+            sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y * sp[self.R(i.ra)]
+        elif i.flags & ACC:
+            sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y
+        else:
+            sp[i.a:i.a + rows] = y
+
+    def _gemv_y(self, i, fmt, rows, cols, base):
+        """W x for one GEMV, bit-exact (spec 3)."""
         sp = self.sp
         rb, per_lane = row_bytes(fmt, cols), cdiv(rows, 4)
         if fmt in (W4, W8):   # x is quantised once at issue time; blocks past cols are q=0
@@ -230,16 +244,7 @@ class Machine:
                 y[idx] = dot_w16(unpack_rows(fmt, raw, len(idx), cols), xp)
             else:
                 raise ValueError('GEMV has no FP32 weight format')
-        if i.flags & ARGMAX:   # lanes keep the first max; ties resolve to the lowest row
-            k = int(np.argmax(y))
-            sp[i.a], sp[i.a + 1] = y[k], F32(k)
-            self.next_token = k
-        elif i.flags & SCALE:   # v0.3: y += p * (W x), p = word at R[ra] (= VSCALE then VADD, same roundings)
-            sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y * sp[self.R(i.ra)]
-        elif i.flags & ACC:
-            sp[i.a:i.a + rows] = sp[i.a:i.a + rows] + y
-        else:
-            sp[i.a:i.a + rows] = y
+        return y
 
     def _macro(self, i, op, n):
         """ISA v0.3 fused, row-batched VPU ops. Each is defined as exactly the micro-op sequence it replaces

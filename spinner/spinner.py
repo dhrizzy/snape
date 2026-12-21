@@ -5,6 +5,7 @@ Devices:
   DevMem(regs_phys, img_phys, kv_phys)  ZCU102 under Linux: /dev/mem maps the AXI-Lite window and two reserved DDR
                                         buffers (reserve them in the device tree so Linux never touches them).
   RefDev()                              the bit-exact reference machine (potionmaster.ref), for testing without a board.
+  FastDev()                             same program with float32 BLAS GEMVs: much faster, not bit-exact.
 Usage:
   python spinner/spinner.py model.snp --tokens 17,404,999 --n 16 [--board REGS,IMG,KV] [--tokenizer hf/path]
   python spinner/spinner.py model.snp --export DIR      (for spinner/board.py on a board without numpy)
@@ -61,6 +62,31 @@ class RefDev:
 
     def step(self, token, pos):
         return int(self.m.run(token, pos)[0]), {}
+
+
+class FastDev(RefDev):
+    """Fast mode: the same program on the reference machine, but every weight matrix is dequantised once and each GEMV
+    is a float32 BLAS product (no A16 activation rounding). Tokens usually match; this is not the bit-exact check."""
+    def load(self, img):
+        from potionmaster.ref import Machine
+        from potionmaster.formats import W16, cdiv, row_bytes, unpack_rows
+        cache = {}
+
+        class Fast(Machine):
+            def _gemv_y(m, i, fmt, rows, cols, base):
+                W = cache.get((base, fmt, rows, cols))
+                if W is None:   # shortcut: float32 copy of all weights (4x a W8 image in RAM); fp16 if that is too big
+                    rb, per_lane, W = row_bytes(fmt, cols), cdiv(rows, 4), np.empty((rows, cols), np.float32)
+                    for lane in range(4):
+                        idx = np.arange(lane, rows, 4)
+                        if len(idx):
+                            u = unpack_rows(fmt, m.mem.read(base + lane * per_lane * rb, len(idx) * rb), len(idx), cols)
+                            w = u if fmt == W16 else (u[0] * u[1][..., None]).reshape(len(idx), -1)
+                            W[idx] = w[:, :cols]
+                    cache[(base, fmt, rows, cols)] = W
+                return W @ m.sp[i.b:i.b + cols]
+
+        self.m = Fast(img)
 
 
 class DevMem:
@@ -120,6 +146,7 @@ def main():
     ap.add_argument('--text', default='')
     ap.add_argument('--tokenizer', default='')
     ap.add_argument('--n', type=int, default=16)
+    ap.add_argument('--fast', action='store_true', help='fast mode (float32 GEMVs, not bit-exact)')
     ap.add_argument('--board', default='', help='REGS,IMG,KV physical addresses, e.g. 0xA0000000,0x60000000,0x70000000')
     ap.add_argument('--export', default='', help='write DIR for spinner/board.py (raw regions + hdr.json) and exit')
     a = ap.parse_args()
@@ -129,11 +156,11 @@ def main():
         print(f'exported {len(img.regions)} regions to {a.export}')
         return
     tok = None
-    if a.tokenizer:
-        from transformers import AutoTokenizer
-        tok = AutoTokenizer.from_pretrained(a.tokenizer)
-    prompt = tok(a.text).input_ids if a.text else [int(x) for x in a.tokens.split(',') if x]
-    dev = DevMem(*(int(x, 0) for x in a.board.split(','))) if a.board else RefDev()
+    if a.tokenizer or img.meta.get('hf'):
+        from hfio import tokenizer
+        tok = tokenizer(a.tokenizer or img.meta['hf'])
+    prompt = tok.encode(a.text).ids if a.text else [int(x) for x in a.tokens.split(',') if x]
+    dev = DevMem(*(int(x, 0) for x in a.board.split(','))) if a.board else FastDev() if a.fast else RefDev()
     t0 = time.monotonic()
     out, stats = generate(dev, img, prompt, a.n)
     dt = time.monotonic() - t0
