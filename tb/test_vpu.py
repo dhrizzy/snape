@@ -58,6 +58,7 @@ async def random_vpu_ops(dut):
     dut.rst_n.value = 0
     dut.cmd_valid.value = 0
     dut.h_we.value = 0
+    dut.h_raddr.value = 0
     await RisingEdge(dut.clk)
     dut.rst_n.value = 1
     rng = random.Random(21)
@@ -87,8 +88,9 @@ async def random_vpu_ops(dut):
         await NextTimeStep()
         want = m.sp[:SPW].view(np.uint32)
         bad = []
-        for k in range(SPW):
-            dut.h_addr.value = k
+        for k in range(SPW):                           # host reads are registered: data after the next edge
+            dut.h_raddr.value = k
+            await RisingEdge(dut.clk)
             await ReadOnly()
             got = int(dut.h_rdata.value)
             if got != int(want[k]) and not (np.isnan(m.sp[k]) and (got & 0x7F800000) == 0x7F800000):
@@ -101,7 +103,7 @@ async def random_vpu_ops(dut):
 def test_vpu():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    srcs = ('fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'smath_log.sv', 'vpu_core.sv')
+    srcs = ('fp32.sv', 'fp_conv.sv', 'fp_pipe.sv', 'smath_pipe.sv', 'spad.sv', 'vpu_core.sv')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='vpu_core', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'vpu', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='vpu_core', test_module='test_vpu', test_dir=Path(__file__).parent)

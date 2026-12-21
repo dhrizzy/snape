@@ -21,6 +21,7 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     // memory: one read port per lane, 16-byte beats
     output logic [3:0]    m_req_valid,
     output logic [39:0]   m_req_addr [4],
+    output logic [7:0]    m_req_run [4],     // beats left in this lane's run incl. this one (max 255): lets the shell burst
     input  logic [3:0]    m_req_ready,
     input  logic [3:0]    m_rsp_valid,
     input  logic [127:0]  m_rsp_data [4],
@@ -30,7 +31,9 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     output logic [31:0]   y_data,
     output logic          done
 );
+    `include "fp_lat.svh"
     localparam int AW = $clog2(MAXB);
+    localparam int LQ = 3 + LDIV + LM;                                          // a16_quant latency
     typedef enum logic [1:0] {IDLE, LOADX, STREAM} st_t;
     st_t st;
 
@@ -50,17 +53,22 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
     logic          qv;
     logic [511:0]  qq;
     logic [31:0]   qd;
-    a16_quant aq (.x(xblk), .q(qq), .d(qd));
+    a16_quant aq (.clk, .x(xblk), .q(qq), .d(qd));                             // block in on x_we, out LQ later
 
     // ---- lanes
     logic [3:0]   lane_ready, lane_ov;
     logic [31:0]  lane_y [4];
     logic [127:0] fifo_q [4];
     logic [3:0]   fifo_v;
-    logic         x_we;
-    logic [AW-1:0] x_waddr;
+    logic         x_we, xq_we;
+    logic [AW-1:0] x_waddr, xq_addr;
+    logic [LQ-1:0] xq_sr;                                                       // quantised blocks still in flight
+    always_ff @(posedge clk or negedge rst_n) if (!rst_n) xq_sr <= '0; else xq_sr <= {xq_sr[LQ-2:0], x_we};
+    assign xq_we = xq_sr[LQ-1];
+    dly #(AW, LQ) dqa (.clk, .d(x_waddr), .q(xq_addr));
     for (genvar j = 0; j < 4; j++) begin : ln
-        stream_lane #(.MAXB(MAXB)) lane (.clk, .rst_n, .x_we, .x_addr(x_waddr), .x_q(qq), .x_d(qd), .x_f(xblk), .w_fmt,
+        stream_lane #(.MAXB(MAXB)) lane (.clk, .rst_n, .xf_we(x_we), .xf_addr(x_waddr), .x_f(xblk),
+                                         .xq_we, .xq_addr, .x_q(qq), .x_d(qd), .w_fmt,
                                          .nsb(lane_n), .beat_valid(fifo_v[j]), .beat(fifo_q[j]), .beat_ready(lane_ready[j]),
                                          .out_valid(lane_ov[j]), .y(lane_y[j]));
     end
@@ -82,6 +90,7 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
             beats_j[j] = 32'(rows_j[j]) * (rb >> 4);
             m_req_valid[j] = st == STREAM && issued[j] < beats_j[j] && credit_used[j] < ($clog2(FD)+1)'(FD);
             m_req_addr[j]  = base + 40'(j) * 40'(per) * 40'(rb) + 40'(issued[j]) * 40'd16;
+            m_req_run[j]   = beats_j[j] - issued[j] > 32'd255 ? 8'd255 : 8'(beats_j[j] - issued[j]);
             fifo_v[j] = cnt[j] != 0;
             fifo_q[j] = fifo[j][rp[j]];
             acc_req[j] = m_req_valid[j] && m_req_ready[j];
@@ -116,7 +125,7 @@ module stream_engine #(parameter int MAXB = 1024, parameter int FD = 32) (
                         xblk <= '0;
                         x_we <= 1'b1; x_waddr <= xb; xb <= xb + 1'b1;
                     end
-                    if (xi == xlen && !inflight && !x_we) st <= STREAM;
+                    if (xi == xlen && !inflight && !x_we && xq_sr == '0) st <= STREAM;   // all A16 blocks written
                 end
                 STREAM: ;
                 default: ;

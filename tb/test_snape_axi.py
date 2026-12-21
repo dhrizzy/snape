@@ -83,8 +83,7 @@ async def tokens_over_axi(dut):
 def test_snape_axi(model='llama'):
     from cocotb_tools.runner import get_runner
     (ROOT / 'build').mkdir(exist_ok=True)
-    srcs = ['fp32.sv', 'fp32_div.sv', 'fp32_sqrt.sv', 'fp_conv.sv', 'smath_exp.sv', 'smath_tanh.sv', 'smath_log.sv', 'a16_quant.sv',
-            'mac_block_dot.sv', 'stream_lane.sv', 'stream_engine.sv', 'vpu_core.sv', 'kv_unit.sv', 'snape_core.sv', 'snape_axi.sv']
+    srcs = sorted(p.name for p in (ROOT / 'rtl').glob('*.sv'))   # every RTL module
     runner = get_runner('icarus')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='snape_axi', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / f'snape_axi_{model}', timescale=('1ns', '1ps'), always=True)

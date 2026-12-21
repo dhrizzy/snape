@@ -102,7 +102,7 @@ async def kv_ops_bit_exact(dut):
 def test_kv_unit():
     from cocotb_tools.runner import get_runner
     runner = get_runner('icarus')
-    runner.build(sources=[ROOT / 'rtl' / 'fp32.sv', ROOT / 'rtl' / 'kv_unit.sv', ROOT / 'tb' / 'kv_top.sv'],
+    runner.build(sources=[ROOT / 'rtl' / 'fp32.sv', ROOT / 'rtl' / 'fp_pipe.sv', ROOT / 'rtl' / 'kv_unit.sv', ROOT / 'tb' / 'kv_top.sv'], includes=[ROOT / 'rtl'],
                  hdl_toplevel='kv_top', build_dir=ROOT / 'build' / 'kv_unit', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='kv_top', test_module='test_kv_unit', test_dir=Path(__file__).parent)
 
