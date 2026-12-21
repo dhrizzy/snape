@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (2026-12-22): v3 timing-ready RTL
+- Synchronous-read banked scratchpad, pipelined FP library (radix-4 fdiv/fsqrt, pipelined exp/tanh/log/softplus),
+  pipelined stream lane, KV unit, VPU and a16 quantiser; `synth_design -retiming` scripts in `vivado/scripts`.
+- Spec 3 v2: GEMV, W16 and KV dot sums fold into 4 interleaved partials ((p0+p1)+(p2+p3)) so the accumulator pipelines.
+- Shell: exact 256-byte AXI bursts sized by the stream engine's run-length hint.
+- Fix: VPU flushes its micro-op valid pipe between phases (a softmax row whose length was a multiple of 16 folded
+  two stale 1.0s into the sum; this was also the Mamba-2 hybrid mismatch).
+- All bit-exact: 200 random VPU instructions, 4 whole models in the core (positions 0-5) and over AXI (6 tokens each).
+  Cycles/token over AXI: Llama 75-78K, Gemma 85-88K, Granite 55-58K, hybrid 101-103K (hybrid up from 85-89K:
+  the scan pays pipeline latency; v3's gain is the clock, not yet measured).
+
 ## Unreleased (2026-12-09): path to the board
 - `rtl/snape_axi.sv`: ZCU102 shell. Weight lanes on 4 AXI read masters (HP0-3) with credit-limited FIFOs; the
   core's same-cycle control memory port goes over AXI (HPC0) by stopping the core clock (BUFGCE) until each beat
