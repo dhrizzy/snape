@@ -1,0 +1,9 @@
+[package]
+name = "snapecore"
+version = "1.0.0"
+edition = "2021"
+description = "Shared runtime for the SNAPE desktop apps: the bundled private Python and data folders"
+
+[dependencies]
+dirs = "5"
+serde_json = "1"

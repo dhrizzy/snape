@@ -1,0 +1,35 @@
+#screen { display: flex; flex-direction: column; }
+main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px; }
+.side { width: 290px; flex: none; overflow: auto; padding-top: 8px; }
+.side2 { width: 250px; flex: none; padding-top: 8px; }
+.chat { flex: 1; min-width: 0; padding-top: 8px; }
+.pill { border: 1px solid var(--g4); padding: 4px 10px; font: 11px var(--title); text-transform: uppercase; }
+.pill.live { color: var(--g); border-color: var(--g2); animation: pulse 2s infinite; }
+.avatar-box { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#avatar canvas { width: 176px; height: 160px; animation: bob 2.4s steps(4) infinite; }
+@keyframes bob { 50% { transform: translateY(-4px); } }
+#mood { font-size: 11px; }
+.imgs { max-height: 190px; overflow: auto; gap: 4px; }
+.img { text-align: left; font: 18px var(--body); color: var(--g2); background: none; border: 1px solid var(--g4); padding: 4px 8px; cursor: pointer; word-break: break-all; }
+.img:hover { color: var(--g); border-color: var(--g3); }
+.img.on { color: var(--bg); background: var(--g); text-shadow: none; }
+.small { font-size: 16px; margin: 6px 0 10px; }
+.log-frame { flex: 1; min-height: 0; display: flex; }
+.log { flex: 1; overflow: auto; font-size: 24px; white-space: pre-wrap; user-select: text; padding-right: 6px; }
+.log .you { color: var(--hi); margin-top: 14px; }
+.log .you::before { content: 'YOU> '; color: var(--g2); font: 13px var(--title); }
+.log .bot { color: var(--g); }
+.log .bot::before { content: 'SNAPE> '; color: var(--g2); font: 13px var(--title); }
+.log .sys { color: var(--g3); font-size: 18px; margin-top: 8px; }
+.log .sys.bad { color: var(--bad); }
+.log .live::after { content: '\2588'; animation: blink .8s steps(1) infinite; }
+.log .meta { color: var(--g3); font-size: 17px; }
+.input-frame textarea { resize: none; margin-bottom: 8px; }
+#spark { width: 100%; height: 60px; margin-top: 8px; border-top: 1px dashed var(--g4); }
+.ticker-frame { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.ticker { flex: 1; overflow: hidden; font-size: 17px; display: flex; flex-direction: column-reverse; gap: 1px; mask-image: linear-gradient(to top, #000 70%, transparent); }
+.ticker div { display: flex; justify-content: space-between; animation: tick 200ms steps(3); white-space: nowrap; }
+.ticker b { color: var(--hi); font-weight: 400; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
+@keyframes tick { from { transform: translateX(30px); opacity: 0; } }
+.foot { display: flex; padding: 6px 16px; border-top: 2px solid var(--g4); font-size: 18px; }
+@media (max-width: 1100px) { .side2 { display: none; } }

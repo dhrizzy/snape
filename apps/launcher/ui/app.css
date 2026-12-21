@@ -1,0 +1,16 @@
+#screen { display: flex; flex-direction: column; }
+main { flex: 1; min-height: 0; overflow: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 22px; }
+.intro { font-size: 24px; min-height: 30px; }
+.cards { display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+.card { display: grid; grid-template-columns: 150px 1fr; gap: 18px; align-items: center; padding: 22px 18px 18px; transition: border-color 120ms, transform 120ms; }
+.card:hover { border-color: var(--g2); transform: translateY(-2px); }
+.card canvas { width: 144px; height: 144px; animation: bob 2.6s steps(4) infinite; }
+.card:nth-child(2) canvas { animation-delay: -1.3s; }
+@keyframes bob { 50% { transform: translateY(-5px); } }
+.card h2 { font-size: 20px; margin-bottom: 6px; }
+.card .what { color: var(--g2); font-size: 20px; min-height: 48px; }
+.card .ver { font-size: 18px; margin: 6px 0 10px; }
+.card .row { gap: 8px; }
+.notes pre { margin: 0; font: 19px var(--body); white-space: pre-wrap; max-height: 160px; overflow: auto; user-select: text; }
+.foot { display: flex; padding: 6px 16px; border-top: 2px solid var(--g4); font-size: 18px; }
+@media (max-width: 860px) { .cards { grid-template-columns: 1fr; } }

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potionmaster</title>
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="screen">
+  <header class="top">
+    <canvas id="logo"></canvas>
+    <div><h1 id="title">Potionmaster</h1><h3>brews models into snape images</h3></div>
+    <nav class="tabs grow" role="tablist">
+      <button class="tab on" data-tab="lab" role="tab">[1] Lab</button>
+      <button class="tab" data-tab="compare" role="tab">[2] Compare</button>
+      <button class="tab" data-tab="cauldron" role="tab">[3] Cauldron</button>
+      <button class="tab" data-tab="shelf" role="tab">[4] Shelf</button>
+    </nav>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button>
+    <button class="tog" id="tog-snd" title="Sound">SND</button>
+  </header>
+
+  <main>
+    <!-- LAB: pick a model, see its speed -->
+    <section id="lab" class="page on">
+      <div class="side col">
+        <div class="frame"><span class="label">1 &middot; model</span>
+          <input id="model" placeholder="HuggingFace id, e.g. Qwen/Qwen3-0.6B" autocomplete="off" spellcheck="false" aria-label="Model id">
+          <div id="suggest" class="suggest" role="listbox"></div>
+          <div class="row presets" id="presets"></div>
+        </div>
+        <div class="frame"><span class="label">2 &middot; weights</span>
+          <div class="row" data-group="fmt"><button class="chip on" data-v="w4">4-bit</button><button class="chip" data-v="w8">8-bit</button><button class="chip" data-v="w16">BF16</button></div>
+        </div>
+        <div class="frame"><span class="label">3 &middot; context</span>
+          <div class="row" data-group="ctx"><button class="chip" data-v="2048">2K</button><button class="chip on" data-v="8192">8K</button><button class="chip" data-v="32768">32K</button><button class="chip" data-v="131072">128K</button></div>
+        </div>
+        <div class="frame"><span class="label">4 &middot; kv cache</span>
+          <div class="row" data-group="kv"><button class="chip on" data-v="bf16">BF16</button><button class="chip" data-v="kv8">8-bit</button></div>
+        </div>
+        <button class="btn main" id="plan">&#9654; Brew plan</button>
+        <div class="row"><button class="btn" id="tocompare" disabled>+ Compare</button><button class="btn" id="tocompile" disabled>&#9881; Compile</button></div>
+      </div>
+      <div class="stage col">
+        <div class="frame hero dither" id="hero">
+          <canvas id="cauldron" class="px" width="96" height="72" aria-hidden="true"></canvas>
+          <div class="hero-text">
+            <h2 id="hero-title">Pick a model</h2>
+            <div id="hero-sub" class="dim">The cauldron shows weight size, instructions per token and modelled tokens/s on the ZCU102 FPGA and the Snape chip.</div>
+          </div>
+        </div>
+        <div class="stats row" id="stats" hidden>
+          <div class="frame stat"><span class="label">weights</span><div class="big" id="s-gb">-</div><div class="dim">GB</div></div>
+          <div class="frame stat"><span class="label">program</span><div class="big" id="s-instr">-</div><div class="dim">instr / token</div></div>
+          <div class="frame stat"><span class="label">kv cache</span><div class="big" id="s-kv">-</div><div class="dim">MB at full context</div></div>
+          <div class="frame stat"><span class="label">family</span><div class="big" id="s-fam">-</div><div class="dim" id="s-shape">-</div></div>
+        </div>
+        <div class="frame" id="speed" hidden><span class="label">modelled tokens / s</span><div id="speed-rows" class="col"></div></div>
+      </div>
+    </section>
+
+    <!-- COMPARE -->
+    <section id="compare" class="page">
+      <div class="frame"><span class="label">compare</span>
+        <div class="row"><div class="dim grow">Plans you add from the Lab line up here. Speeds at position 0, on a log scale.</div><button class="btn" id="cmp-clear">Clear</button></div>
+        <div id="cmp" class="col" style="margin-top:12px"></div>
+      </div>
+    </section>
+
+    <!-- CAULDRON: compile -->
+    <section id="cauldron-page" class="page" data-page="cauldron">
+      <div class="stage col">
+        <div class="frame hero"><span class="label">cauldron</span>
+          <canvas id="cauldron2" class="px" width="96" height="72" aria-hidden="true"></canvas>
+          <div class="hero-text col">
+            <h2 id="c-title">Nothing brewing</h2>
+            <div class="dim" id="c-sub">Plan a model in the Lab, then press Compile. Weights download once from HuggingFace and stay cached.</div>
+            <div class="bar" id="c-bar"><i></i></div>
+            <div class="row"><button class="btn main" id="c-go" disabled>&#9881; Start compile</button><button class="btn" id="c-spin" hidden>&#9654; Open in Spinner</button></div>
+          </div>
+        </div>
+        <div class="frame"><span class="label">log</span><pre id="c-log" class="log"></pre></div>
+      </div>
+    </section>
+
+    <!-- SHELF: compiled images -->
+    <section id="shelf" class="page">
+      <div class="frame"><span class="label">shelf &middot; compiled images</span>
+        <div class="row"><div class="dim grow" id="shelf-dir">-</div><button class="btn" id="shelf-open">Open folder</button><button class="btn" id="shelf-refresh">Refresh</button></div>
+        <div id="shelf-list" class="col" style="margin-top:12px"></div>
+      </div>
+    </section>
+  </main>
+  <footer class="foot dim"><span id="status" class="cursor">ready</span><span class="grow"></span><span>SNAPE &middot; open NPU decode engine</span></footer>
+</div>
+<script src="shared/crt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

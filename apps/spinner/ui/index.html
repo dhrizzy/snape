@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spinner</title>
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="screen">
+  <header class="top">
+    <canvas id="logo"></canvas>
+    <div><h1>Spinner</h1><h3>talks to models on snape</h3></div>
+    <div class="grow"></div>
+    <div id="pill" class="pill dim">no image loaded</div>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button>
+    <button class="tog" id="tog-snd" title="Sound">SND</button>
+  </header>
+  <main>
+    <aside class="side col">
+      <div class="frame avatar-box"><span class="label">snape</span><div id="avatar"></div><div id="mood" class="dim t">zzz</div></div>
+      <div class="frame"><span class="label">image</span>
+        <div id="images" class="col imgs"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="refresh">Refresh</button><button class="btn" id="browse">Browse...</button></div>
+      </div>
+      <div class="frame"><span class="label">engine</span>
+        <div class="row" data-group="mode"><button class="chip on" data-v="fast">Fast</button><button class="chip" data-v="exact">Bit-exact</button></div>
+        <div class="faint small" id="mode-note">Fast: float32 matrix math, same program. Bit-exact: exactly what the chip computes, slower.</div>
+        <button class="btn main" id="load" disabled>&#9654; Load</button>
+      </div>
+    </aside>
+    <section class="chat col">
+      <div class="frame log-frame"><span class="label">session</span><div id="log" class="log" aria-live="polite"></div></div>
+      <div class="frame input-frame"><span class="label">prompt</span>
+        <textarea id="prompt" rows="2" placeholder="say something to the model (Enter sends, Shift+Enter new line)" disabled></textarea>
+        <div class="row"><span class="dim">reply</span><div class="row" data-group="n"><button class="chip" data-v="32">32</button><button class="chip on" data-v="64">64</button><button class="chip" data-v="128">128</button></div>
+          <span class="grow"></span><span id="ctx" class="faint">ctx -</span><button class="btn main" id="send" disabled>Send &#9166;</button></div>
+      </div>
+    </section>
+    <aside class="side2 col">
+      <div class="frame"><span class="label">speed</span><div class="big" id="tps">-</div><div class="dim">tokens / s</div><canvas id="spark" class="px" width="220" height="60"></canvas></div>
+      <div class="frame grow ticker-frame"><span class="label">token stream</span><div id="ticker" class="ticker"></div></div>
+    </aside>
+  </main>
+  <footer class="foot dim"><span id="status" class="cursor">idle</span><span class="grow"></span><span>SNAPE &middot; open NPU decode engine</span></footer>
+</div>
+<script src="shared/crt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

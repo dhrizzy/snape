@@ -1,0 +1,81 @@
+# Desktop apps (Launcher, Potionmaster, Spinner) as installers for Windows, macOS (Apple silicon) and Linux.
+# Every app bundles its own python-build-standalone + packages (apps/build.py), so users install nothing else.
+# Pushes to apps/ build installers as artifacts; a v* tag also publishes them on the GitHub Release.
+name: apps
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['apps/**', 'compiler/**', 'spinner/**', '.github/workflows/apps.yml']
+  workflow_dispatch:
+concurrency:
+  group: apps-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux packages (WebKitGTK, AppImage tools)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/target
+            build/pbs
+          key: apps-${{ runner.os }}-${{ hashFiles('apps/**/Cargo.toml') }}
+      - name: core tests (snapecore, launcher asset picking)
+        working-directory: apps
+        run: cargo test -p snapecore -p snape-launcher
+      - name: prepare apps (shared kit, icons, private Python)
+        run: python apps/build.py
+      - name: build installers
+        shell: bash
+        run: |
+          for a in launcher potionmaster spinner; do
+            (cd apps/$a && npx --yes @tauri-apps/cli@2 icon src-tauri/icon-src.png -o src-tauri/icons && npx --yes @tauri-apps/cli@2 build) || exit 1
+          done
+      - name: collect
+        shell: bash
+        run: |
+          mkdir -p dist
+          find apps/target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} dist/ \;
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snape-apps-${{ runner.os }}
+          path: dist/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          make_latest: true
+          generate_release_notes: true

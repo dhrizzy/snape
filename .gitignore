@@ -17,3 +17,9 @@ app/target/
 context.md
 scripts/
 vivado/scripts/preflight.ps1
+apps/*/ui/shared/
+apps/*/src-tauri/res/
+apps/*/src-tauri/icons/
+apps/*/src-tauri/icon-src.png
+apps/*/src-tauri/gen/
+apps/target/

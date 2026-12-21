@@ -1,0 +1,121 @@
+// Spinner UI: chat with a compiled SNAPE image. Backend: spinner/sp_cli.py (JSON lines) in the app's own Python.
+const { $, h, sfx, toast, invoke, listen, burst, store, sleep } = CRT;
+const opt = { mode: store.get('mode', 'fast'), n: '64' };
+let image = null, loaded = false, busy = false, live = null, times = [], mood = 'idle';
+
+// ---------------- animated Snape head: blink, look around while thinking, mouth moves while talking
+const avatar = { cv: null, rows: null, pal: null, scale: 8 };
+async function initAvatar() {
+  const s = (await CRT.art()).snape;
+  avatar.rows = s.rows; avatar.pal = s.palette;
+  avatar.cv = h('canvas', { class: 'px', width: 22 * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
+  $('#avatar').append(avatar.cv);
+  let t = 0;
+  setInterval(() => { t++; drawAvatar(t); }, 120);
+}
+function drawAvatar(t) {
+  const { cv, pal, scale } = avatar, c = cv.getContext('2d');
+  let rows = avatar.rows.slice();
+  const eyes = r => r.replace('SSEESSSSEESS', mood === 'think' ? (Math.floor(t / 8) % 2 ? 'SEESSSSEESSS' : 'SSSEESSSSEES') : 'SSEESSSSEESS');
+  const blink = mood !== 'think' && t % 38 < 2;
+  rows = rows.map((r, y) => y >= 10 && y <= 12 ? (blink && y !== 12 ? r.replace(/EE/g, 'SS') : blink ? r.replace(/EE/g, 'BB') : eyes(r)) : r);
+  if (mood === 'talk' && t % 2) rows[13] = rows[13].replace('SMMS', 'MKKM');
+  c.clearRect(0, 0, cv.width, cv.height);
+  rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { c.fillStyle = pal[ch] || '#000'; c.fillRect(x * scale, y * scale, scale, scale); } }));
+}
+const setMood = (m, label) => { mood = m; $('#mood').textContent = label; };
+
+// ---------------- chips
+document.querySelectorAll('[data-group]').forEach(g => {
+  g.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x.dataset.v === opt[g.dataset.group]));
+  g.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    g.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); opt[g.dataset.group] = b.dataset.v;
+    if (g.dataset.group === 'mode') { store.set('mode', b.dataset.v); if (loaded) { loaded = false; enable(); toast('engine changed: press Load to restart the model'); } }
+  });
+});
+
+// ---------------- images
+function pick(path) {
+  image = path;
+  document.querySelectorAll('.img').forEach(b => b.classList.toggle('on', b.dataset.path === path));
+  $('#load').disabled = false;
+}
+async function refresh() { send({ cmd: 'images' }); }
+$('#refresh').addEventListener('click', refresh);
+$('#browse').addEventListener('click', async () => { try { const p = await invoke('browse'); if (p) { pick(p); addImageButton(p); } } catch (e) { toast(String(e), true); } });
+function addImageButton(path, mb) {
+  if ([...document.querySelectorAll('.img')].some(b => b.dataset.path === path)) return;
+  const name = path.split(/[\\/]/).pop().replace('.snp.npz', '');
+  $('#images').append(h('button', { class: 'img', 'data-path': path, onclick: () => pick(path), title: path }, name + (mb ? `  (${mb} MB)` : '')));
+}
+
+// ---------------- backend events
+const send = cmd => invoke('sp_send', { cmd }).catch(e => toast(String(e), true));
+const logEl = () => $('#log');
+function line(cls, text) { const d = h('div', { class: cls }, text); logEl().append(d); logEl().scrollTop = logEl().scrollHeight; return d; }
+function enable() {
+  $('#prompt').disabled = $('#send').disabled = !loaded || busy;
+  $('#load').disabled = !image || busy;
+  $('#pill').className = 'pill' + (loaded ? ' live' : ' dim');
+}
+function spark() {
+  const cv = $('#spark'), c = cv.getContext('2d'), G = CRT.GREENS, W = cv.width, H = cv.height;
+  c.clearRect(0, 0, W, H);
+  const v = times.slice(-55), max = Math.max(...v, 1);
+  v.forEach((ms, i) => { const hh = Math.max(2, Math.round((1 - ms / max) * (H - 4)) + 2); c.fillStyle = i === v.length - 1 ? G[4] : G[2]; c.fillRect(i * 4, H - hh, 3, hh); });
+}
+listen('sp', ev => {
+  if (ev.images) { $('#images').replaceChildren(); ev.images.forEach(m => addImageButton(m.path, m.mb)); if (!ev.images.length) $('#images').append(h('div', { class: 'faint' }, 'no images: compile one in Potionmaster')); if (image) pick(image); }
+  else if (ev.loaded) {
+    loaded = true; busy = false; enable(); sfx.ok(); burst($('#avatar'), 60); setMood('idle', 'ready');
+    $('#pill').textContent = `${ev.meta.hf || ev.loaded} | ${ev.mode}`; $('#ctx').textContent = `ctx 0 / ${ev.meta.ctx}`;
+    line('sys', `* loaded ${ev.loaded} in ${ev.secs}s (${ev.meta.arch}, ${ev.meta.L} layers, ${ev.mode === 'fast' ? 'fast mode' : 'bit-exact reference machine'})`);
+    $('#status').textContent = 'ready'; $('#prompt').focus();
+  }
+  else if (ev.tok !== undefined) {
+    setMood('talk', 'talking');
+    if (!live) live = line('bot live', '');
+    live.textContent += ev.tok; logEl().scrollTop = logEl().scrollHeight;
+    const t = h('div', {}, h('b', {}, JSON.stringify(ev.tok).slice(1, -1) || ' '), h('span', { class: 'faint' }, `#${ev.id}`));
+    $('#ticker').prepend(t); while ($('#ticker').children.length > 60) $('#ticker').lastChild.remove();
+    if (Math.random() < .5) sfx.key();
+  }
+  else if (ev.ms !== undefined) { times.push(ev.ms); $('#tps').textContent = (1000 / ev.ms).toFixed(1); spark(); }
+  else if (ev.done !== undefined) {
+    if (live) { live.classList.remove('live'); live = null; }
+    line('meta', `  ${ev.tokens} tokens, ${ev.secs}s, ${ev.tok_s} tok/s`);
+    $('#ctx').textContent = `ctx ${ev.pos} / ${$('#ctx').textContent.split('/ ')[1] || '?'}`;
+    busy = false; enable(); setMood('idle', 'ready'); $('#status').textContent = 'ready'; $('#prompt').focus();
+  }
+  else if (ev.error) {
+    if (live) { live.classList.remove('live'); live = null; }
+    line('sys bad', '! ' + ev.error); toast(ev.error, true); busy = false; enable(); setMood('idle', 'hmm.'); $('#status').textContent = 'error';
+    $('.log-frame').classList.add('glitch'); setTimeout(() => $('.log-frame').classList.remove('glitch'), 300);
+  }
+});
+listen('open-image', p => { addImageButton(p); pick(p); toast('image from Potionmaster: press Load'); });
+
+$('#load').addEventListener('click', () => {
+  if (!image) return;
+  busy = true; loaded = false; enable(); setMood('think', 'loading');
+  $('#status').textContent = `loading ${image.split(/[\\/]/).pop()} ...`; line('sys', `* loading ${image.split(/[\\/]/).pop()} (${opt.mode}) ...`);
+  send({ cmd: 'load', image, mode: opt.mode });
+});
+function go() {
+  const text = $('#prompt').value; if (!text.trim() || !loaded || busy) return;
+  busy = true; enable(); line('you', text); $('#prompt').value = ''; setMood('think', 'thinking');
+  burst($('#send'), 25); $('#status').textContent = 'generating';
+  send({ cmd: 'gen', text: (logEl().querySelector('.bot') ? '\n' : '') + text, n: Number(opt.n) });
+}
+$('#send').addEventListener('click', go);
+$('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } else if (e.key.length === 1) sfx.key(); });
+
+(async () => {
+  await CRT.init({ title: 'SPINNER', logo: 'snape', bootLines: [
+    'SNAPE SPINNER v1.0', '', 'NPU ......... reference machine + fast mode (board: soon)', 'KV CACHE .... cleared',
+    'TOKENIZER ... standing by', 'PYTHON ...... private env  OK', ''] });
+  await initAvatar(); setMood('idle', 'zzz');
+  refresh(); enable();
+  try { const p = await invoke('startup_image'); if (p) { addImageButton(p); pick(p); } } catch {}
+})();

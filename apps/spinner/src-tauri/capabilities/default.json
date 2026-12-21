@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "Spinner window",
+  "windows": ["main"],
+  "permissions": ["core:default", "opener:default", "dialog:default", "deep-link:default"]
+}

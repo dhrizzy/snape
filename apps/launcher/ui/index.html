@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNAPE</title>
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="screen">
+  <header class="top">
+    <canvas id="logo"></canvas>
+    <div><h1>SNAPE</h1><h3>launcher</h3></div>
+    <div class="grow"></div>
+    <span id="rel" class="dim">checking releases<span class="cursor"></span></span>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button>
+    <button class="tog" id="tog-snd" title="Sound">SND</button>
+  </header>
+  <main>
+    <div class="intro"><span class="dim">&gt;</span> <span id="intro"></span></div>
+    <div class="cards" id="cards"></div>
+    <div class="frame notes"><span class="label">release notes</span><pre id="notes" class="dim">-</pre></div>
+  </main>
+  <footer class="foot dim"><span id="status">ready</span><span class="grow"></span><span>each app ships its own private Python &middot; nothing touches your global one</span></footer>
+</div>
+<script src="shared/crt.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
