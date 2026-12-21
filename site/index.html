@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNAPE</title>
+<meta name="description" content="SNAPE: an open NPU decode engine. SystemVerilog RTL, a model compiler and a runtime that run Llama, Gemma, Granite MoE and Mamba-2 hybrids bit-exact.">
+<link rel="icon" href="shared/snape.png">
+<link rel="stylesheet" href="shared/crt.css">
+<style>
+  html, body { overflow: auto; }
+  #screen { position: relative; min-height: 100%; overflow: visible; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+  nav { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 2px solid var(--g4); }
+  nav a { font: 12px var(--title); text-transform: uppercase; color: var(--g2); text-decoration: none; }
+  nav a:hover { color: var(--hi); }
+  .hero { display: grid; grid-template-columns: 1.2fr 1fr; gap: 30px; align-items: center; padding: 56px 0 30px; }
+  .hero h1 { font-size: clamp(34px, 6vw, 64px); line-height: 1.05; }
+  .hero p { font-size: 26px; color: var(--g2); max-width: 560px; }
+  .kicker { font: 12px var(--title); color: var(--warn); text-shadow: 0 0 6px rgba(255,210,58,.5); text-transform: uppercase; }
+  #world { width: 100%; height: 240px; display: block; border-top: 2px solid var(--g4); border-bottom: 2px solid var(--g4); }
+  section { padding: 46px 0 10px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; }
+  .stat .big { font-size: 52px; animation: pulse 3s infinite; }
+  .feat h2 { margin: 6px 0 8px; } .feat p { margin: 0; color: var(--g2); font-size: 21px; }
+  .apps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  .app { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+  .app canvas { width: 120px; height: 120px; }
+  .dl { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; }
+  pre.term { margin: 0; font: 21px var(--body); color: var(--g2); white-space: pre-wrap; overflow: auto; }
+  pre.term b { color: var(--hi); font-weight: 400; }
+  .diagram { font: 20px var(--body); line-height: 1.1; color: var(--g); white-space: pre; overflow: auto; }
+  footer { padding: 40px 0 30px; color: var(--g3); font-size: 18px; border-top: 2px solid var(--g4); margin-top: 50px; }
+  @media (max-width: 860px) { .hero, .grid3, .grid4, .apps { grid-template-columns: 1fr; } .hero canvas.px { justify-self: center; } }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div class="wrap">
+    <nav><canvas id="logo"></canvas><span class="t hot">SNAPE</span><span class="grow"></span>
+      <a href="#what">What</a><a href="#apps">Apps</a><a href="#numbers">Numbers</a><a href="#get">Download</a><a id="gh" href="https://github.com/dhrizzy/snape">GitHub</a>
+      <button class="tog" id="tog-fx" title="CRT effects">FX</button><button class="tog" id="tog-snd" title="Sound">SND</button></nav>
+    <div class="hero">
+      <div class="col">
+        <div class="kicker">// open npu decode engine</div>
+        <h1 id="headline">Snape</h1>
+        <p>A programmable inference chip you can read end to end: SystemVerilog RTL, a model compiler, a quantiser and a runtime.
+           One design runs dense, MoE and Mamba-2 hybrid LLMs, and every token is <span class="hot">bit-exact</span> against its reference machine.</p>
+        <div class="row"><a class="btn main" href="#get">&#9660; Download</a><a class="btn" href="https://github.com/dhrizzy/snape">&#9733; Source</a></div>
+      </div>
+      <div id="herologo"></div>
+    </div>
+  </div>
+  <canvas id="world" class="px" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <section id="what"><div class="grid3">
+      <div class="frame feat"><span class="label">rtl</span><h2>One core, four families</h2><p>Llama, Gemma 3 (sliding window), Granite MoE (on-chip top-k routing) and Granite 4.0-H (Mamba-2 hybrid) on the same SystemVerilog core, timing-ready pipelines, targeting the ZCU102 FPGA.</p></div>
+      <div class="frame feat"><span class="label">potionmaster</span><h2>Compiler</h2><p>Turns HuggingFace checkpoints into SNAPE images: W4 / W8 / BF16 weights, an 8-bit or BF16 KV cache, one decoder program per model.</p></div>
+      <div class="frame feat"><span class="label">spinner</span><h2>Runtime</h2><p>Drives the chip over AXI-Lite, or the bit-exact reference machine on any PC. Qwen3-0.6B: "The capital of France is" &rarr; " Paris."</p></div>
+    </div></section>
+
+    <section><div class="frame"><span class="label">how it fits</span><pre class="diagram">
+  HuggingFace model ──&gt; HBPrince (quantise W4/W8/BF16) ──&gt; Potionmaster (compile) ──&gt; image.snp
+                                                                                        │
+          ┌─────────────────────────── SNAPE core ─────────────────────────────┐        │
+  DDR ══> │ 4-lane stream engine ─&gt; GEMV lanes ─&gt; VPU (norm, softmax, RoPE ...) │ &lt;══ Spinner (host)
+          │ KV unit (BF16 / KV8) ─ Mamba-2 scan ─ sequencer ─ banked scratchpad │
+          └────────────────────────────────────────────────────────────────────┘</pre></div></section>
+
+    <section id="numbers"><div class="grid4">
+      <div class="frame stat"><span class="label">families</span><div class="big" data-n="4">0</div><div class="dim">model families on one core</div></div>
+      <div class="frame stat"><span class="label">bit-exact</span><div class="big" data-n="1003">0</div><div class="dim">logits matched per token in RTL sim</div></div>
+      <div class="frame stat"><span class="label">vpu</span><div class="big" data-n="200">0</div><div class="dim">random VPU ops, exact</div></div>
+      <div class="frame stat"><span class="label">llama, rtl</span><div class="big" data-n="76">0</div><div class="dim">K cycles / token (tiny model, v3)</div></div>
+    </div></section>
+
+    <section id="apps"><div class="apps">
+      <div class="frame app"><span class="label">launcher</span><canvas data-art="snape"></canvas><h2>SNAPE</h2><div class="dim">Installs, updates and starts the two apps below. Small download; each app brings its own private Python.</div></div>
+      <div class="frame app"><span class="label">app</span><canvas data-art="potionmaster"></canvas><h2>Potionmaster</h2><div class="dim">Pick a model, see its speed on the FPGA and the chip, compare models, compile images.</div></div>
+      <div class="frame app"><span class="label">app</span><canvas data-art="snape"></canvas><h2>Spinner</h2><div class="dim">Chat with compiled images: bit-exact reference machine or fast mode; the board, once it is up.</div></div>
+    </div></section>
+
+    <section id="get"><div class="frame"><span class="label">download</span>
+      <div id="get-text" class="dim">Get the launcher for your system; it fetches Potionmaster and Spinner for you.</div>
+      <div class="dl" id="dl"></div>
+      <hr><pre class="term"><b>$</b> git clone https://github.com/dhrizzy/snape && cd snape
+<b>$</b> python -m pytest compiler/tests          <span class="faint"># reference machine + compiler</span>
+<b>$</b> python tb/test_snape_core.py --llama      <span class="faint"># whole model in RTL simulation (cocotb + Icarus)</span></pre>
+    </div></section>
+    <footer>SNAPE is a personal open-hardware project. Fonts: Silkscreen and VT323 (SIL Open Font License).</footer>
+  </div>
+</div>
+<script src="shared/crt.js"></script>
+<script>
+(async () => {
+  const { $, h, sprite, scramble, burst, sfx } = CRT;
+  await CRT.init({ title: 'SNAPE', logo: 'snape' });
+  scramble($('#headline'), 'Snape', 600);
+  const big = await sprite('snape', 14, 'color'); $('#herologo').append(big); big.reveal(1200);
+  big.style.cursor = 'pointer'; big.addEventListener('click', () => { burst(big, 80); sfx.ok(); });
+  for (const c of document.querySelectorAll('canvas[data-art]')) c.replaceWith(await sprite(c.dataset.art, 5, 'color'));
+  // count-up stats when they scroll into view
+  const io = new IntersectionObserver(es => es.forEach(e => { if (!e.isIntersecting) return; io.unobserve(e.target);
+    const to = +e.target.dataset.n, t0 = performance.now(); const step = t => { const k = Math.min(1, (t - t0) / 900); e.target.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step); }));
+  document.querySelectorAll('[data-n]').forEach(e => io.observe(e));
+  // downloads: latest release assets, this OS first
+  const os = /Win/.test(navigator.platform) ? 'win' : /Mac/.test(navigator.platform) ? 'mac' : 'linux';
+  const kind = n => n.endsWith('-setup.exe') ? 'win' : n.endsWith('.dmg') ? 'mac' : n.endsWith('.AppImage') || n.endsWith('.deb') ? 'linux' : '';
+  try {
+    const r = await (await fetch('https://api.github.com/repos/dhrizzy/snape/releases/latest')).json();
+    const launchers = (r.assets || []).filter(a => a.name.startsWith('SNAPE_') && kind(a.name)).sort((a, b) => (kind(b.name) === os) - (kind(a.name) === os));
+    $('#get-text').textContent = `Release ${r.tag_name}. Get the launcher for your system; it fetches Potionmaster and Spinner for you.`;
+    for (const a of launchers) $('#dl').append(h('a', { class: 'btn' + (kind(a.name) === os ? ' main' : ''), href: a.browser_download_url }, `${{ win: 'Windows', mac: 'macOS', linux: 'Linux' }[kind(a.name)]}  ${a.name.split('.').pop()}`));
+    if (!launchers.length) throw 0;
+  } catch { $('#dl').append(h('a', { class: 'btn main', href: 'https://github.com/dhrizzy/snape/releases/latest' }, 'Releases')); }
+  // the world strip: a pixel landscape, data packets running into a chip, potions bubbling
+  const cv = $('#world'), c = cv.getContext('2d'), G = CRT.GREENS, S = 3;
+  const fit = () => { cv.width = Math.ceil(innerWidth / S); cv.height = 80; }; fit(); addEventListener('resize', fit);
+  const stars = Array.from({ length: 60 }, () => [Math.random(), Math.random() * .5, Math.random()]);
+  let pk = [], t = 0;
+  (function frame() {
+    t++; const W = cv.width, H = cv.height, chipX = Math.floor(W * .72), gy = H - 10;
+    c.clearRect(0, 0, W, H);
+    for (const [x, y, p] of stars) if (Math.sin(t / 20 + p * 9) > -.3) { c.fillStyle = G[1]; c.fillRect(Math.floor(x * W), Math.floor(y * H), 1, 1); }
+    for (let x = 0; x < W; x++) { const hh = Math.round(4 + 3 * Math.sin(x / 17) + 2 * Math.sin(x / 7 + 1)); c.fillStyle = G[0]; c.fillRect(x, gy - hh, 1, hh); }
+    c.fillStyle = G[2]; c.fillRect(0, gy, W, 1); c.fillStyle = G[1]; for (let x = (t >> 1) % 6; x < W; x += 6) c.fillRect(x, gy + 3, 3, 1);
+    c.fillStyle = G[1]; c.fillRect(chipX - 14, gy - 26, 28, 26); c.fillStyle = '#000'; c.fillRect(chipX - 12, gy - 24, 24, 22);   // the chip
+    for (let i = 0; i < 6; i++) { c.fillStyle = G[2]; c.fillRect(chipX - 17, gy - 22 + i * 4, 3, 1); c.fillRect(chipX + 14, gy - 22 + i * 4, 3, 1); }
+    c.fillStyle = t % 40 < 20 ? G[4] : G[3]; c.font = '8px monospace'; c.fillText('SNAPE', chipX - 11, gy - 10);
+    if (t % 9 === 0) pk.push({ x: 0, y: gy - 30 - Math.floor(Math.random() * 3) * 6, c: G[2 + (t / 9 % 3 | 0)] });
+    pk = pk.filter(p => { p.x += 1.2; if (p.x > chipX - 18) { p.y += (gy - 14 - p.y) * .2; } c.fillStyle = p.c; c.fillRect(Math.floor(p.x), Math.floor(p.y), 3, 2); return p.x < chipX - 12; });
+    for (let i = 0; i < 4; i++) { const tx = chipX + 30 + i * 9, ty = gy - 30 - ((t + i * 17) % 34); c.fillStyle = G[4 - ((t + i * 17) % 34 > 20)]; c.fillRect(tx, ty, 2, 2); }   // tokens out
+    const px = Math.floor(W * .18); c.fillStyle = G[1]; c.fillRect(px - 6, gy - 8, 12, 8); c.fillStyle = G[3]; c.fillRect(px - 5, gy - 8, 10, 2);   // a cauldron
+    if (t % 7 === 0) { c.fillStyle = G[4]; c.fillRect(px - 3 + (t % 5), gy - 10 - (t % 6), 1, 1); }
+    requestAnimationFrame(frame);
+  })();
+})();
+</script>
+</body>
+</html>

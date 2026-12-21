@@ -1,0 +1,31 @@
+# Project website (site/) on GitHub Pages, published with each release tag (or by hand).
+name: pages
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dep.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: assemble site (shared kit + rendered logos)
+        run: |
+          cp -r apps/shared site/shared && rm site/shared/art.py
+          python3 apps/shared/art.py site/shared --scale 8
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: dep
+        uses: actions/deploy-pages@v4
