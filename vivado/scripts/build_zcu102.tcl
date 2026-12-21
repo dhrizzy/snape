@@ -1,5 +1,5 @@
 # ZCU102 build: Zynq UltraScale+ PS + snape_axi (rtl/snape_axi.sv through vivado/src/snape_axi_top.v) -> bitstream + XSA.
-#   vivado -mode batch -source vivado/scripts/build_zcu102.tcl      (preflight.ps1 first; SNAPE_MHZ = PL clock, default 150)
+#   vivado -mode batch -source vivado/scripts/build_zcu102.tcl      (SNAPE_MHZ = PL clock, default 150)
 # Mapping: weight lanes 0..3 -> S_AXI_HP0..3_FPD (128-bit), control memory -> S_AXI_HPC0_FPD, registers <- M_AXI_HPM0_FPD.
 # Spinner: --board <regs>,<img>,<kv> with regs = the snape s_axil segment printed below (SNAPE_SEG), img/kv = reserved DDR.
 set root  [file normalize [file join [file dirname [info script]] .. ..]]

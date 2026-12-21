@@ -1,13 +1,12 @@
 # ZCU102 bring-up: real tokens on the board
 
 Goal: run a compiled model on the FPGA, check every generated token against the bit-exact reference, and measure
-cycles and tokens/s. Everything up to "on the board" runs on the laptop / PC; the board steps need someone at the
+cycles and tokens/s. Everything up to "on the board" runs on a workstation; the board steps need someone at the
 board (UART console + Ethernet).
 
-## 1. Bitstream (laptop, Vivado 2026.1)
+## 1. Bitstream (Vivado 2026.1)
 
 ```
-powershell vivado/scripts/preflight.ps1            # needs ~10 GB free RAM and no other Vivado
 vivado -mode batch -source vivado/scripts/build_zcu102.tcl          # SNAPE_MHZ=<clock> to override 150 MHz
 ```
 

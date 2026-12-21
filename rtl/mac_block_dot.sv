@@ -2,7 +2,7 @@
 //   W4 (w_fmt = 0): GGML Q4_0 nibbles in w[127:0]; byte j low nibble = element j, high nibble = element j+16;
 //                   value = nibble - 8. GGUF Q4_0 blocks stream in unchanged.
 //   W8 (w_fmt = 1): GGML Q8_0 int8 values, element i at w[8i+7:8i].
-//   Activations: A16, int16 element i at x[16i+15:16i] (A8 broke outlier tokens, see context.md).
+//   Activations: A16, int16 element i at x[16i+15:16i] (A8 broke outlier tokens).
 // Each product is <= 8 x 16 bits: one DSP48E2 (27 x 18) per product. Block scales are applied downstream in FP32.
 // 2-stage pipeline: stage 1 = 32 products + 8 partial sums of 4, stage 2 = balanced sum of the 8 partials.
 module mac_block_dot (

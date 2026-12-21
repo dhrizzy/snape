@@ -14,3 +14,6 @@ sim_build/
 results.xml
 graphify-out/
 app/target/
+context.md
+scripts/
+vivado/scripts/preflight.ps1

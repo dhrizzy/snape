@@ -25,7 +25,7 @@ memory; nothing in the hardware is model-specific.
 | Granite 4.0-H | Granite-4.0-H-1B | Mamba-2 + NoPE attention hybrid | ✅ | **W8 100%**, identical text |
 
 Position 0 (no attention history) matches HF to cosine 0.999999 with BF16 weights; the remaining gap is 8-bit
-activation/KV precision on small models (see `context.md`).
+activation/KV precision on small models.
 
 ## RTL status (v3, SystemVerilog, each block bit-exact against the Potionmaster reference machine)
 
@@ -61,7 +61,6 @@ Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (referen
 | `spinner/` | Host runtime: `.snp` images, ZCU102 `/dev/mem` backend, reference backend, greedy token loop |
 | `app/` | Potionmaster desktop app (Rust, Windows/macOS/Linux); backend `compiler/pm_cli.py` (JSON CLI) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
-| `context.md` | Project log and decisions |
 
 ## Potionmaster app (desktop UI for the compiler)
 

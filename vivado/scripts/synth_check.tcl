@@ -1,5 +1,5 @@
 # Quick out-of-context synthesis of the shell (no PS, no block design): RTL errors, utilisation, first timing estimate.
-#   vivado -mode batch -source vivado/scripts/synth_check.tcl     (preflight.ps1 first; SNAPE_MHZ = clock, default 150)
+#   vivado -mode batch -source vivado/scripts/synth_check.tcl     (SNAPE_MHZ = clock, default 150)
 set root [file normalize [file join [file dirname [info script]] .. ..]]
 set out  $root/build/vivado_synth
 set fclk [expr {[info exists ::env(SNAPE_MHZ)] ? $::env(SNAPE_MHZ) : 150}]
