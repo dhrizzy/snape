@@ -133,6 +133,8 @@ module vpu_core #(parameter int SPW = 4096) (
     logic [17:0] wa_sr [LMAX + 1], ix_sr [LMAX + 1];
     always_ff @(posedge clk or negedge rst_n)
         if (!rst_n) for (int k = 0; k <= LMAX; k++) v_sr[k] <= 1'b0;
+        // between phases: flush, else a short phase's micro-ops reach a longer next phase's tap and fold again
+        else if (st != S_ISSUE && st != S_DRAIN) for (int k = 0; k <= LMAX; k++) v_sr[k] <= 1'b0;
         else begin
             v_sr[0] <= iv;
             for (int k = 1; k <= LMAX; k++) v_sr[k] <= v_sr[k - 1];
