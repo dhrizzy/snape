@@ -4,15 +4,15 @@
 @font-face { font-family: 'VT323'; src: url('fonts/vt323-latin-400-normal.woff2') format('woff2'); }
 
 :root, [data-theme="green"] {
-  --rgb: 57, 255, 106; --g: #39ff6a; --g2: #22c24c; --g3: #11602a; --g4: #0a3016; --hi: #d8ffe2; --bg: #020a04; --bg2: #04140a;
+  --rgb: 57, 255, 106; --g: #39ff6a; --g2: #3fd96a; --g3: #2f9a4d; --g4: #0e3d1c; --hi: #d8ffe2; --bg: #020a04; --bg2: #04140a;
 }
-[data-theme="amber"] { --rgb: 255, 178, 56; --g: #ffb238; --g2: #d4861c; --g3: #6e420c; --g4: #33200a; --hi: #fff0d6; --bg: #0a0602; --bg2: #170d04; }
-[data-theme="cyan"]  { --rgb: 63, 224, 255; --g: #3fe0ff; --g2: #1fa9c8; --g3: #0d5566; --g4: #082a33; --hi: #dcfaff; --bg: #02070a; --bg2: #041319; }
+[data-theme="amber"] { --rgb: 255, 178, 56; --g: #ffb238; --g2: #e8a33f; --g3: #b07a2a; --g4: #3d270c; --hi: #fff0d6; --bg: #0a0602; --bg2: #170d04; }
+[data-theme="cyan"]  { --rgb: 63, 224, 255; --g: #3fe0ff; --g2: #4cc8e4; --g3: #2b8ea6; --g4: #0b3540; --hi: #dcfaff; --bg: #02070a; --bg2: #041319; }
 :root {
   --pink: #ff5fd2; --lime: #b6ff3a; --sky: #5fb8ff; --sun: #ffd23a; --orange: #ff8a2a;
   --warn: #ffd23a;
   --bad: #ff4d4d;
-  --glow: 0 0 2px var(--g), 0 0 8px rgba(var(--rgb), .55), 0 0 18px rgba(var(--rgb), .25);
+  --glow: 0 0 1px rgba(var(--rgb), .9), 0 0 6px rgba(var(--rgb), .3);   /* soft: text stays crisp */
   --title: 'Silkscreen', monospace;
   --body: 'VT323', monospace;
 }
@@ -34,17 +34,17 @@ canvas.px { image-rendering: pixelated; image-rendering: crisp-edges; }
           animation: degauss 900ms ease-out 1; }
 #screen.off { animation: poweroff 420ms ease-in forwards; }
 .fx { pointer-events: none; position: fixed; inset: 0; z-index: 50; }
-.scan { background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,.28) 3px, rgba(0,0,0,0) 4px); }
+.scan { background: repeating-linear-gradient(to bottom, rgba(0,0,0,0) 0, rgba(0,0,0,0) 2px, rgba(0,0,0,.14) 3px, rgba(0,0,0,0) 4px); }
 .mask { background: repeating-linear-gradient(90deg, rgba(255,0,0,.025) 0 1px, rgba(0,255,0,.02) 1px 2px, rgba(0,0,255,.025) 2px 3px); }
 .vig  { background: radial-gradient(ellipse at center, rgba(0,0,0,0) 55%, rgba(0,0,0,.55) 100%); box-shadow: inset 0 0 90px rgba(0,0,0,.8); }
-.roll { background: linear-gradient(to bottom, rgba(var(--rgb),0) 0%, rgba(var(--rgb),.06) 50%, rgba(var(--rgb),0) 100%);
+.roll { background: linear-gradient(to bottom, rgba(var(--rgb),0) 0%, rgba(var(--rgb),.03) 50%, rgba(var(--rgb),0) 100%);
         height: 22%; inset: auto 0 auto 0; animation: roll 7s linear infinite; }
 .flick { background: rgba(var(--rgb),.015); animation: flicker 3.2s steps(1) infinite; }
 :root[data-fx="off"] .fx { display: none; }
 :root[data-fx="off"] #screen { animation: none; }
 
 @keyframes roll { from { top: -25%; } to { top: 110%; } }
-@keyframes flicker { 0%,100% { opacity: .9 } 7% { opacity: .4 } 8% { opacity: 1 } 40% { opacity: .75 } 41% { opacity: .95 } 77% { opacity: .55 } 78% { opacity: 1 } }
+@keyframes flicker { 0%,100% { opacity: .9 } 7% { opacity: .7 } 8% { opacity: 1 } 40% { opacity: .85 } 41% { opacity: .95 } 77% { opacity: .8 } 78% { opacity: 1 } }
 @keyframes degauss { 0% { filter: brightness(3) blur(3px); transform: scale(1.04, .02); } 35% { transform: scale(1.02, 1.03) skewX(2deg); filter: brightness(1.6) hue-rotate(40deg); }
                      55% { transform: scale(.995, .99) skewX(-1deg); filter: hue-rotate(-30deg); } 100% { transform: none; filter: none; } }
 @keyframes poweroff { 0% { transform: none; filter: none; } 60% { transform: scale(1, .004); filter: brightness(4); } 100% { transform: scale(0, .004); filter: brightness(8); } }
@@ -62,7 +62,7 @@ canvas.px { image-rendering: pixelated; image-rendering: crisp-edges; }
 .dither { background-image: radial-gradient(var(--g4) 1px, transparent 1px); background-size: 4px 4px; }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .col { display: flex; flex-direction: column; gap: 12px; }
-.dim { color: var(--g2); } .faint { color: var(--g3); } .hot { color: var(--hi); } .warn { color: var(--warn); } .bad { color: var(--bad); text-shadow: 0 0 6px rgba(255,77,77,.6); }
+.dim { color: var(--g2); } .faint { color: var(--g3); text-shadow: none; } .hot { color: var(--hi); } .warn { color: var(--warn); } .bad { color: var(--bad); text-shadow: 0 0 6px rgba(255,77,77,.6); }
 .big { font-size: 40px; line-height: 1; }
 hr { border: 0; border-top: 2px dashed var(--g4); margin: 6px 0; }
 

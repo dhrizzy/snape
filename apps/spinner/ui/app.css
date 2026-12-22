@@ -13,17 +13,17 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 .img { text-align: left; font: 18px var(--body); color: var(--g2); background: none; border: 1px solid var(--g4); padding: 4px 8px; cursor: pointer; word-break: break-all; }
 .img:hover { color: var(--g); border-color: var(--g3); }
 .img.on { color: var(--bg); background: var(--g); text-shadow: none; }
-.small { font-size: 16px; margin: 6px 0 10px; }
+.small { font-size: 19px; margin: 6px 0 10px; }
 .log-frame { flex: 1; min-height: 0; display: flex; }
 .log { flex: 1; overflow: auto; font-size: 24px; white-space: pre-wrap; user-select: text; padding-right: 6px; }
 .log .you { color: var(--hi); margin-top: 14px; }
 .log .you::before { content: 'YOU> '; color: var(--g2); font: 13px var(--title); }
 .log .bot { color: var(--g); }
 .log .bot::before { content: 'SNAPE> '; color: var(--g2); font: 13px var(--title); }
-.log .sys { color: var(--g3); font-size: 18px; margin-top: 8px; }
+.log .sys { color: var(--g2); font-size: 20px; margin-top: 8px; }
 .log .sys.bad { color: var(--bad); }
 .log .live::after { content: '\2588'; animation: blink .8s steps(1) infinite; }
-.log .meta { color: var(--g3); font-size: 17px; }
+.log .meta { color: var(--g2); font-size: 19px; }
 .input-frame textarea { resize: none; margin-bottom: 8px; }
 #spark { width: 100%; height: 60px; margin-top: 8px; border-top: 1px dashed var(--g4); }
 .ticker-frame { display: flex; flex-direction: column; min-height: 0; flex: 1; }
