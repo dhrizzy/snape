@@ -82,8 +82,8 @@ async def random_and_edge_blocks(dut):
 
 
 def test_mac_block_dot():
-    from cocotb_tools.runner import get_runner
-    runner = get_runner('icarus')
+    from sim import sim_runner
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / 'mac_block_dot.sv'], hdl_toplevel='mac_block_dot',
                  build_dir=ROOT / 'build' / 'mac_block_dot', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='mac_block_dot', test_module='test_mac_block_dot', test_dir=Path(__file__).parent)

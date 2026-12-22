@@ -68,13 +68,13 @@ async def mul_add_bit_exact(dut):
 
 
 def test_fp32():
-    from cocotb_tools.runner import get_runner
+    from sim import sim_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     top = ROOT / 'build' / 'fp32_top.sv'
     top.write_text('module fp32_top(input logic [31:0] a, b, output logic [31:0] y_mul, y_add, y_sqrt);\n'
                    '  fp32_mul m(.a(a), .b(b), .y(y_mul));\n  fp32_add s(.a(a), .b(b), .y(y_add));\n'
                    '  fp32_sqrt q(.a(a), .y(y_sqrt));\nendmodule\n')
-    runner = get_runner('icarus')
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / 'fp32.sv', ROOT / 'rtl' / 'fp32_sqrt.sv', top], hdl_toplevel='fp32_top',
                  build_dir=ROOT / 'build' / 'fp32', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='fp32_top', test_module='test_fp32', test_dir=Path(__file__).parent)

@@ -41,8 +41,8 @@ async def bit_exact(dut):
 
 
 def test_smath_log():
-    from cocotb_tools.runner import get_runner
-    runner = get_runner('icarus')
+    from sim import sim_runner
+    runner = sim_runner()
     for fn in ('log', 'softplus'):
         top = f'smath_{fn}'
         runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp32_div.sv', 'fp_conv.sv', 'smath_exp.sv',

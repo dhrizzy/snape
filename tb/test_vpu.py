@@ -101,8 +101,8 @@ async def random_vpu_ops(dut):
 
 
 def test_vpu():
-    from cocotb_tools.runner import get_runner
-    runner = get_runner('icarus')
+    from sim import sim_runner
+    runner = sim_runner()
     srcs = ('fp32.sv', 'fp_conv.sv', 'fp_pipe.sv', 'smath_pipe.sv', 'spad.sv', 'vpu_core.sv')
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='vpu_core', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'vpu', timescale=('1ns', '1ps'), always=True)

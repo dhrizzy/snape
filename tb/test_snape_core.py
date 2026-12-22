@@ -121,11 +121,11 @@ async def tiny_llama_tokens(dut):
 
 
 def test_snape_core(argmax=False, model='llama', bisect=False, at=0):
-    from cocotb_tools.runner import get_runner
+    from sim import sim_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     _, hexfile = build(argmax, model)
     srcs = sorted(p.name for p in (ROOT / 'rtl').glob('*.sv') if p.name != 'snape_axi.sv')   # every RTL module
-    runner = get_runner('icarus')
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs] + [ROOT / 'tb' / 'snape_top.sv'], hdl_toplevel='snape_top',
                  includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / f'snape_core_{model}', timescale=('1ns', '1ps'),
                  always=True)

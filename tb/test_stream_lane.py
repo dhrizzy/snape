@@ -85,8 +85,8 @@ pyrng = random.Random(9)
 
 
 def test_stream_lane():
-    from cocotb_tools.runner import get_runner
-    runner = get_runner('icarus')
+    from sim import sim_runner
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp_conv.sv', 'fp_pipe.sv', 'mac_block_dot.sv', 'stream_lane.sv')],
                  hdl_toplevel='stream_lane', includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / 'stream_lane', timescale=('1ns', '1ps'),
                  always=True)

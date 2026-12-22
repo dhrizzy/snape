@@ -80,8 +80,8 @@ async def pipelined_units_bit_exact(dut):
 
 
 def test_fp_pipe():
-    from cocotb_tools.runner import get_runner
-    runner = get_runner('icarus')
+    from sim import sim_runner
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp_conv.sv', 'fp_pipe.sv', 'smath_pipe.sv')] +
                  [ROOT / 'tb' / 'fp_pipe_top.sv'], hdl_toplevel='fp_pipe_top', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / 'fp_pipe', timescale=('1ns', '1ps'), always=True)

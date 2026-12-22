@@ -81,10 +81,10 @@ async def tokens_over_axi(dut):
 
 
 def test_snape_axi(model='llama'):
-    from cocotb_tools.runner import get_runner
+    from sim import sim_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     srcs = sorted(p.name for p in (ROOT / 'rtl').glob('*.sv'))   # every RTL module
-    runner = get_runner('icarus')
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in srcs], hdl_toplevel='snape_axi', includes=[ROOT / 'rtl'],
                  build_dir=ROOT / 'build' / f'snape_axi_{model}', timescale=('1ns', '1ps'), always=True)
     runner.test(hdl_toplevel='snape_axi', test_module='test_snape_axi', test_dir=Path(__file__).parent,

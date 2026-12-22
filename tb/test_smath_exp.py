@@ -40,13 +40,13 @@ async def exp_bit_exact(dut):
 
 
 def test_smath_exp():
-    from cocotb_tools.runner import get_runner
+    from sim import sim_runner
     hdr = ROOT / 'rtl' / 'smath_consts.svh'
     if '--regen' in sys.argv:
         hdr.write_text(smath.sv_constants(), newline='\n')
     assert hdr.read_text() == smath.sv_constants(), 'rtl/smath_consts.svh is stale: rerun with --regen'
     (ROOT / 'build').mkdir(exist_ok=True)
-    runner = get_runner('icarus')
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'smath_exp.sv')], hdl_toplevel='smath_exp',
                  build_dir=ROOT / 'build' / 'smath_exp', timescale=('1ns', '1ps'), always=True,
                  includes=[ROOT / 'rtl'])

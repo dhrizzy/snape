@@ -79,7 +79,7 @@ async def div_and_quant_bit_exact(dut):
 
 
 def test_quant():
-    from cocotb_tools.runner import get_runner
+    from sim import sim_runner
     (ROOT / 'build').mkdir(exist_ok=True)
     top = ROOT / 'build' / 'quant_top.sv'
     top.write_text('module quant_top(input logic clk, input logic [31:0] da, db, output logic [31:0] dy,\n'
@@ -88,7 +88,7 @@ def test_quant():
                    '  `include "fp_lat.svh"\n'
                    '  assign ldiv = 8\'(LDIV); assign lq = 8\'(3 + LDIV + LM);\n'
                    '  fdiv dv(.clk, .a(da), .b(db), .y(dy));\n  a16_quant aq(.clk, .x(x), .q(q), .d(d));\nendmodule\n')
-    runner = get_runner('icarus')
+    runner = sim_runner()
     runner.build(sources=[ROOT / 'rtl' / f for f in ('fp32.sv', 'fp_pipe.sv', 'a16_quant.sv')] + [top],
                  hdl_toplevel='quant_top', includes=[ROOT / 'rtl'], build_dir=ROOT / 'build' / 'quant',
                  timescale=('1ns', '1ps'), always=True)
