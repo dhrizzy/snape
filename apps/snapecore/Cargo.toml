@@ -7,4 +7,3 @@ description = "Shared runtime for the SNAPE desktop apps: the bundled private Py
 
 [dependencies]
 dirs = "5"
-serde_json = "1"

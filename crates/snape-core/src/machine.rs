@@ -54,43 +54,52 @@ pub trait Gemv {
     fn gemv(&mut self, mem: &Mem, x: &[f32], fmt: u8, rows: usize, cols: usize, base: u64, y: &mut [f32]) -> Result<(), String>;
 }
 
+/// Per-thread scratch for row kernels.
+#[derive(Default)]
+pub struct Scratch { pub q: Vec<i32>, pub d: Vec<f32>, pub w: Vec<f32> }
+
+/// Every row of a GEMV matrix (4-lane layout, spec 4.2) through `f`, split over CPU threads. Each row's arithmetic
+/// is unchanged and rows are independent, so the result is identical to a single-threaded run.
+pub fn par_rows(mem: &Mem, base: u64, rows: usize, rb: usize, y: &mut [f32],
+                f: &(dyn Fn(&mut Scratch, &[u8]) -> f32 + Sync)) -> Result<(), String> {
+    let per_lane = cdiv(rows, 4);
+    let mut refs: Vec<(usize, &[u8])> = Vec::with_capacity(rows);
+    for lane in 0..4 {
+        let n = (lane..rows).step_by(4).count();
+        if n == 0 { continue; }
+        let raw = mem.read(base + (lane * per_lane * rb) as u64, n * rb)?;
+        for (j, r) in (lane..rows).step_by(4).enumerate() { refs.push((r, &raw[j * rb..(j + 1) * rb])); }
+    }
+    use rayon::prelude::*;
+    let vals: Vec<(usize, f32)> = refs.par_chunks(64)
+        .flat_map_iter(|c| { let mut sc = Scratch::default(); c.iter().map(|(r, row)| (*r, f(&mut sc, row))).collect::<Vec<_>>() })
+        .collect();
+    for (r, v) in vals { y[r] = v; }
+    Ok(())
+}
+
+/// The bit-exact GEMV (spec 3): A16 activations, exact integer block dots, 4 interleaved partial sums.
 pub struct Exact;
 impl Gemv for Exact {
     fn gemv(&mut self, mem: &Mem, xs: &[f32], fmt: u8, rows: usize, cols: usize, base: u64, y: &mut [f32]) -> Result<(), String> {
         let rb = row_bytes(fmt, cols);
-        let per_lane = cdiv(rows, 4);
-        let (mut q, mut d, mut w) = (Vec::new(), Vec::new(), Vec::new());
         match fmt {
             W4 | W8 => {   // x quantised once at issue (A16); blocks past cols are 0
                 let mut xp = vec![0f32; cdiv(cols, 256) * 256];
                 xp[..cols].copy_from_slice(&xs[..cols]);
                 let (qx, dx) = quant_a16(&xp);
-                for lane in 0..4 {
-                    let n = (lane..rows).step_by(4).count();
-                    if n == 0 { continue; }
-                    let raw = mem.read(base + (lane * per_lane * rb) as u64, n * rb)?;
-                    for (j, r) in (lane..rows).step_by(4).enumerate() {
-                        unpack_q_row(fmt, &raw[j * rb..(j + 1) * rb], cols, &mut q, &mut d);
-                        y[r] = dot_q(&q, &d, &qx, &dx);
-                    }
-                }
+                par_rows(mem, base, rows, rb, y, &|sc, row| {
+                    unpack_q_row(fmt, row, cols, &mut sc.q, &mut sc.d);
+                    dot_q(&sc.q, &sc.d, &qx, &dx)
+                })
             }
             W16 => {
                 let mut xp = vec![0f32; rb / 2];
                 xp[..cols].copy_from_slice(&xs[..cols]);
-                for lane in 0..4 {
-                    let n = (lane..rows).step_by(4).count();
-                    if n == 0 { continue; }
-                    let raw = mem.read(base + (lane * per_lane * rb) as u64, n * rb)?;
-                    for (j, r) in (lane..rows).step_by(4).enumerate() {
-                        unpack_f_row(W16, &raw[j * rb..(j + 1) * rb], &mut w);
-                        y[r] = dot_w16(&w, &xp);
-                    }
-                }
+                par_rows(mem, base, rows, rb, y, &|sc, row| { unpack_f_row(W16, row, &mut sc.w); dot_w16(&sc.w, &xp) })
             }
-            _ => return Err("GEMV has no FP32 weight format".into()),
+            _ => Err("GEMV has no FP32 weight format".into()),
         }
-        Ok(())
     }
 }
 

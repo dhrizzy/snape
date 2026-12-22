@@ -1,4 +1,4 @@
-// Potionmaster UI. Backend: Tauri commands in src-tauri (pm = compiler/pm_cli.py in the bundled Python).
+// Potionmaster UI. Backend: Tauri commands in src-tauri, which call the potion crate (the Rust compiler) directly.
 const { $, h, sfx, toast, invoke, listen, burst, scramble, store, sleep } = CRT;
 const opt = { fmt: 'w4', ctx: '8192', kv: 'bf16', fpga: store.get('fpga', 'zynqmp') };
 let plan = null, compiling = false, paths = {};
@@ -162,7 +162,7 @@ async function shelf() {
     if (!imgs.length) list.append(h('div', { class: 'faint' }, 'no images yet: compile one in the Cauldron'));
     for (const [i, m] of imgs.entries()) {
       const row = h('div', { class: 'img-row', style: `animation:pagein 240ms steps(4) ${i * 50}ms both` },
-        h('span', { class: 'hot' }, '[#]'), h('div', {}, h('div', {}, m.file), h('div', { class: 'faint' }, m.when)), h('span', { class: 'dim' }, `${m.mb} MB`),
+        h('span', { class: 'hot' }, '[#]'), h('div', {}, h('div', {}, m.file), h('div', { class: 'faint' }, typeof m.when === 'number' ? new Date(m.when * 1000).toLocaleString() : m.when)), h('span', { class: 'dim' }, `${m.mb} MB`),
         h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => invoke('open_spinner', { image: `${paths.images}/${m.file}` }).catch(e => toast(String(e), true)) }, 'Spin'),
           h('button', { class: 'btn', onclick: async () => { if (!confirm(`Delete ${m.file}?`)) return; await invoke('delete_image', { file: m.file }).catch(e => toast(String(e), true)); shelf(); } }, 'Del')));
       list.append(row);
@@ -213,7 +213,7 @@ async function fpgas() {
 (async () => {
   await CRT.init({ title: 'POTIONMASTER', logo: 'potionmaster', theme: 'amber', bootLines: [
     'SNAPE ALCHEMY BIOS v1.0   (c) the SNAPE project', '', 'CPU ........ host OK', 'MEMORY ..... 640K should be enough  OK',
-    'PYTHON ..... private env, not your global one  OK', 'CAULDRON ... lit', 'LOADING SPELLBOOK: llama qwen3 gemma3 granite-moe granite-4-h', ''] });
+    'COMPILER ... potion (Rust), no Python needed  OK', 'CAULDRON ... lit', 'LOADING SPELLBOOK: llama qwen3 gemma3 granite-moe granite-4-h', ''] });
   try { paths = await invoke('paths'); $('#shelf-dir').textContent = paths.images; } catch (e) { $('#shelf-dir').textContent = String(e); }
   fpgas(); browse();
   model.focus();

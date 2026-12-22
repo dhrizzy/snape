@@ -1,6 +1,7 @@
 """Render the sprites of art.json to PNG (stdlib only): app icons and site images.
 
     python apps/shared/art.py OUTDIR [--scale 32]     -> OUTDIR/<name>.png, square, transparent padding
+    python apps/shared/art.py --icons NAME DIR         -> the Tauri icon set (32/128/256 PNG, .ico, .icns) for NAME
 """
 import json
 import struct
@@ -37,7 +38,54 @@ def render(name, scale=32, pad=1):
     return png(n * scale, n * scale, px)
 
 
+def render_size(name, size):
+    """PNG of exactly size x size: the largest whole-pixel scale that fits, centred."""
+    s = ART[name]
+    n = max(len(s['rows']), max(map(len, s['rows']))) + 2
+    scale = max(1, size // n)
+    big = render(name, scale)
+    w = n * scale
+    rows = _decode(big, w)
+    clear = b'\0\0\0\0'
+    off = (size - w) // 2
+    px = [clear] * (size * size)
+    for y in range(w):
+        for x in range(w):
+            px[(y + off) * size + x + off] = rows[y][x]
+    return png(size, size, px)
+
+
+def _decode(data, w):
+    import zlib as z
+    i, idat = 8, b''
+    while i < len(data):
+        n = struct.unpack('>I', data[i:i + 4])[0]
+        if data[i + 4:i + 8] == b'IDAT':
+            idat += data[i + 8:i + 8 + n]
+        i += 12 + n
+    raw = z.decompress(idat)
+    return [[raw[y * (w * 4 + 1) + 1 + 4 * x: y * (w * 4 + 1) + 5 + 4 * x] for x in range(w)] for y in range(w)]
+
+
+def icons(name, d):
+    d = Path(d)
+    d.mkdir(parents=True, exist_ok=True)
+    p32, p128, p256 = (render_size(name, s) for s in (32, 128, 256))
+    (d / '32x32.png').write_bytes(p32)
+    (d / '128x128.png').write_bytes(p128)
+    (d / '128x128@2x.png').write_bytes(p256)
+    (d / 'icon.png').write_bytes(p256)
+    ico = struct.pack('<HHH', 0, 1, 1) + struct.pack('<BBBBHHII', 0, 0, 0, 0, 1, 32, len(p256), 22) + p256
+    (d / 'icon.ico').write_bytes(ico)
+    ent = lambda t, b: t + struct.pack('>I', 8 + len(b)) + b
+    body = ent(b'ic07', p128) + ent(b'ic08', p256)
+    (d / 'icon.icns').write_bytes(b'icns' + struct.pack('>I', 8 + len(body)) + body)
+
+
 if __name__ == '__main__':
+    if sys.argv[1] == '--icons':
+        icons(sys.argv[2], sys.argv[3])
+        sys.exit(0)
     out = Path(sys.argv[1])
     scale = int(sys.argv[sys.argv.index('--scale') + 1]) if '--scale' in sys.argv else 32
     out.mkdir(parents=True, exist_ok=True)

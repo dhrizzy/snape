@@ -1,0 +1,11 @@
+[package]
+name = "potion"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Potionmaster CLI in Rust: plan, compile, list images (JSON on stdout), no Python"
+
+[dependencies]
+snape-core = { path = "../snape-core" }
+snape-hf = { path = "../snape-hf" }
+serde_json = "1"

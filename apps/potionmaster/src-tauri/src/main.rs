@@ -1,23 +1,16 @@
-// Potionmaster desktop app: the pixel UI in ../ui drives compiler/pm_cli.py in the app's own bundled Python.
+// Potionmaster desktop app: the pixel UI in ../ui drives the potion crate (the Rust compiler) directly.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::{json, Value};
-use snapecore::{images_dir, cache_dir, locate, safe_image_name, urlencode};
-use tauri::{Emitter, Manager};
+use snapecore::{cache_dir, images_dir, init_env, safe_image_name, urlencode};
+use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-/// pm_cli with these args; {"progress": ...} lines are forwarded as "pm-progress" events while it runs.
+/// potion with these args (plan / compile / images / fpgas); compile progress goes out as "pm-progress" events.
 #[tauri::command]
 async fn pm(app: tauri::AppHandle, args: Vec<String>) -> Result<Value, String> {
-    let py = locate(app.path().resource_dir().ok())?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = py.run_json("compiler/pm_cli.py", &args, |line| {
-            if line.starts_with("{\"progress\"") {
-                if let Ok(v) = serde_json::from_str::<Value>(line) { let _ = app.emit("pm-progress", v); }
-            }
-        })?;
-        serde_json::from_str(&out).map_err(|e| format!("bad reply from the compiler: {e}"))
-    }).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || potion::run(&args, &mut |v| { let _ = app.emit("pm-progress", v); }))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -53,6 +46,7 @@ async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
 }
 
 fn main() {
+    init_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

@@ -1,16 +1,15 @@
-// Spinner desktop app: the pixel UI in ../ui talks to spinner/sp_cli.py (JSON lines over stdin/stdout), which runs
-// in the app's own bundled Python. Potionmaster hands images over with snape-spinner://open?image=<path>.
+// Spinner desktop app: the pixel UI in ../ui talks to the spin crate (the Rust engine: bit-exact reference machine)
+// on a worker thread. Potionmaster hands images over with snape-spinner://open?image=<path>.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::Value;
-use snapecore::{images_dir, locate, urldecode};
-use std::io::{BufRead, BufReader, Write};
-use std::process::ChildStdin;
+use snapecore::{images_dir, init_env, urldecode};
+use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_dialog::DialogExt;
 
-struct Backend(Mutex<Option<ChildStdin>>);
+struct Backend(Mutex<Option<Sender<Value>>>);
 
 /// Image path out of a snape-spinner:// link or a plain .snp.npz path argument.
 fn image_arg(a: &str) -> Option<String> {
@@ -18,32 +17,20 @@ fn image_arg(a: &str) -> Option<String> {
     a.ends_with(".snp.npz").then(|| a.to_string())
 }
 
-/// Send one JSON command to the backend, starting it on first use; its stdout lines come back as "sp" events.
+/// Send one JSON command to the engine (started on first use, one worker thread); events come back as "sp".
 #[tauri::command]
 fn sp_send(app: tauri::AppHandle, state: tauri::State<Backend>, cmd: Value) -> Result<(), String> {
     let mut guard = state.0.lock().map_err(|e| e.to_string())?;
     if guard.is_none() {
-        let py = locate(app.path().resource_dir().ok())?;
-        let _ = std::fs::create_dir_all(images_dir());
-        let mut c = py.command("spinner/sp_cli.py", &[]);
-        c.stdin(std::process::Stdio::piped());
-        let mut child = c.spawn().map_err(|e| format!("could not start Python ({}): {e}", py.exe.display()))?;
-        *guard = child.stdin.take();
-        let (out, err, h) = (child.stdout.take().unwrap(), child.stderr.take().unwrap(), app.clone());
+        let (tx, rx) = std::sync::mpsc::channel::<Value>();
+        let h = app.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(out).lines().map_while(Result::ok) {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) { let _ = h.emit("sp", v); }
-            }
-            let mut tail = String::new();
-            let _ = std::io::Read::read_to_string(&mut BufReader::new(err), &mut tail);
-            let last: Vec<&str> = tail.lines().rev().take(3).collect();
-            let _ = h.emit("sp", serde_json::json!({ "error": format!("the engine stopped: {}", last.into_iter().rev().collect::<Vec<_>>().join(" | ")) }));
-            let _ = child.wait();
-            if let Some(s) = h.try_state::<Backend>() { if let Ok(mut g) = s.0.lock() { *g = None; } }
+            let mut eng = spin::Engine { session: None, images_dir: images_dir() };
+            for c in rx { eng.handle(&c, &mut |v| { let _ = h.emit("sp", v); }); }
         });
+        *guard = Some(tx);
     }
-    let stdin = guard.as_mut().unwrap();
-    writeln!(stdin, "{cmd}").and_then(|_| stdin.flush()).map_err(|e| { *guard = None; format!("engine pipe closed: {e}") })
+    guard.as_ref().unwrap().send(cmd).map_err(|e| format!("engine stopped: {e}"))
 }
 
 #[tauri::command]
@@ -59,6 +46,7 @@ fn startup_image() -> Option<String> {
 }
 
 fn main() {
+    init_env();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {   // second launch (a link): hand it to this window
             if let Some(p) = argv.iter().skip(1).find_map(|a| image_arg(a)) { let _ = app.emit("open-image", p); }

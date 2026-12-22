@@ -25,10 +25,10 @@
         <div class="row" style="margin-top:8px"><button class="btn" id="refresh">Refresh</button><button class="btn" id="browse">Browse...</button></div>
       </div>
       <div class="frame"><span class="label">engine</span>
-        <div class="row" data-group="mode"><button class="chip on" data-v="fast">Fast</button><button class="chip" data-v="exact">Bit-exact</button></div>
-        <div class="faint small" id="mode-note">Fast: float32 matrix math, same program. Bit-exact: exactly what the chip computes, slower.</div>
+        <div class="small dim">The SNAPE reference machine in Rust: exactly what the chip computes, bit for bit.</div>
         <button class="btn main" id="load" disabled>&#9654; Load</button>
       </div>
+      <div class="frame" data-zoom><span class="label">x-ray &middot; last reply</span><div id="xray" class="xray faint">ask something to see inside the MPU</div></div>
     </aside>
     <section class="chat col">
       <div class="frame log-frame" data-zoom><span class="label">session</span><div id="log" class="log" aria-live="polite"></div></div>

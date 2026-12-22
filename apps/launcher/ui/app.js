@@ -2,7 +2,7 @@
 const { $, h, sfx, toast, invoke, listen, burst, type, sleep } = CRT;
 const ABOUT = {
   Potionmaster: ['potionmaster', 'Brews HuggingFace models into SNAPE images: pick a model, see its speed on the FPGA and the chip, compare, compile.'],
-  Spinner: ['spinner', 'Chats with compiled images on the bit-exact SNAPE reference machine or in fast mode (and on the ZCU102 board, soon).'],
+  Spinner: ['spinner', 'Chats with compiled images on the bit-exact SNAPE reference machine, with an X-ray of what the MPU did (FPGA boards soon).'],
 };
 let rel = null, st = null, working = {};
 
@@ -62,7 +62,7 @@ async function remove(name) {
 (async () => {
   await CRT.init({ title: 'SNAPE', logo: 'snape', theme: 'green', bootLines: [
     'SNAPE LAUNCHER v1.0', '', 'open NPU decode engine: RTL, compiler, quantiser, runtime', 'PROBING RELEASES ... ', ''] });
-  type($('#intro'), 'pick an app. each one installs for you only, with its own private Python.', 16, false);
+  type($('#intro'), 'pick an app. each one installs for you only. pure Rust, no Python.', 16, false);
   await cards().catch(e => toast(String(e), true));
   try {
     rel = await invoke('latest');

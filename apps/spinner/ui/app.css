@@ -37,3 +37,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 .fresh { animation: fresh 700ms ease-out; }
 @keyframes fresh { from { color: var(--fc); text-shadow: 0 0 10px var(--fc); } }
 .log .you { color: var(--sun); }
+.xray { font-size: 18px; display: flex; flex-direction: column; gap: 4px; }
+.xr { display: grid; grid-template-columns: 110px 1fr 70px; gap: 6px; align-items: center; }
+.xr i { height: 10px; display: block; transition: width 500ms cubic-bezier(.2,1.2,.4,1); }
+.xr b { font-weight: 400; color: var(--hi); text-align: right; }

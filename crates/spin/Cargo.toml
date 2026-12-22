@@ -1,0 +1,12 @@
+[package]
+name = "spin"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "Spinner's engine in Rust: chat sessions on the bit-exact SNAPE reference machine (replaces spinner/sp_cli.py)"
+
+[dependencies]
+snape-core = { path = "../snape-core" }
+snape-hf = { path = "../snape-hf" }
+serde_json = "1"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

@@ -1,12 +1,12 @@
 # Desktop apps (Launcher, Potionmaster, Spinner) as installers for Windows, macOS (Apple silicon) and Linux.
-# Every app bundles its own python-build-standalone + packages (apps/build.py), so users install nothing else.
+# The engines are Rust crates linked into the apps (crates/potion, crates/spin): nothing else to install, no Python.
 # Pushes to apps/ build installers as artifacts; a v* tag also publishes them on the GitHub Release.
 name: apps
 on:
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['apps/**', 'crates/**', 'Cargo.toml', 'compiler/**', 'spinner/**', '.github/workflows/apps.yml']
+    paths: ['apps/**', 'crates/**', 'Cargo.toml', '.github/workflows/apps.yml']
   workflow_dispatch:
 concurrency:
   group: apps-${{ github.ref }}
@@ -43,13 +43,10 @@ jobs:
             target
             build/pbs
           key: apps-${{ runner.os }}-${{ hashFiles('**/Cargo.toml') }}
-      - name: prepare apps (shared kit, icons, private Python)
-        shell: bash
-        run: |
-          python apps/build.py
-          for a in launcher potionmaster spinner; do (cd apps/$a && npx --yes @tauri-apps/cli@2 icon src-tauri/icon-src.png -o src-tauri/icons) || exit 1; done
-      - name: core tests (snape-core, snapecore, launcher asset picking)
-        run: cargo test --release -p snape-core -p snapecore -p snape-launcher
+      - name: prepare apps (shared kit, icons)
+        run: python apps/build.py
+      - name: engine and app tests
+        run: cargo test --release -p snape-core -p snape-hf -p snapecore -p snape-launcher
       - name: build installers
         shell: bash
         run: |

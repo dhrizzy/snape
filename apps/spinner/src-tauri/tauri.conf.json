@@ -49,10 +49,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": {
-      "res/py/": "py/",
-      "res/snape/": "engine/"
-    },
     "category": "DeveloperTool",
     "shortDescription": "Chat with models on the SNAPE NPU",
     "windows": {

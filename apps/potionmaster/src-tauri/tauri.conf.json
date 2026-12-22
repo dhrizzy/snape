@@ -40,10 +40,6 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": {
-      "res/py/": "py/",
-      "res/snape/": "engine/"
-    },
     "category": "DeveloperTool",
     "shortDescription": "Compile models for the SNAPE NPU",
     "windows": {
