@@ -8,7 +8,7 @@ const avatar = { cv: null, rows: null, pal: null, scale: 8 };
 async function initAvatar() {
   const s = (await CRT.art()).snape;
   avatar.rows = s.rows; avatar.pal = s.palette;
-  avatar.cv = h('canvas', { class: 'px', width: 22 * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
+  avatar.cv = h('canvas', { class: 'px', width: 18 * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
   $('#avatar').append(avatar.cv);
   let t = 0;
   setInterval(() => { t++; drawAvatar(t); }, 120);
@@ -16,10 +16,11 @@ async function initAvatar() {
 function drawAvatar(t) {
   const { cv, pal, scale } = avatar, c = cv.getContext('2d');
   let rows = avatar.rows.slice();
-  const eyes = r => r.replace('SSEESSSSEESS', mood === 'think' ? (Math.floor(t / 8) % 2 ? 'SEESSSSEESSS' : 'SSSEESSSSEES') : 'SSEESSSSEESS');
+  // rows 9-10: eyes 'SBSSSSBS' inside the face; look sideways while thinking, blink now and then
+  const look = mood === 'think' ? (Math.floor(t / 8) % 2 ? 'BSSSSBSS' : 'SSBSSSSB') : 'SBSSSSBS';
   const blink = mood !== 'think' && t % 38 < 2;
-  rows = rows.map((r, y) => y >= 10 && y <= 12 ? (blink && y !== 12 ? r.replace(/EE/g, 'SS') : blink ? r.replace(/EE/g, 'BB') : eyes(r)) : r);
-  if (mood === 'talk' && t % 2) rows[13] = rows[13].replace('SMMS', 'MKKM');
+  rows = rows.map((r, y) => y === 9 || y === 10 ? r.slice(0, 5) + (blink && y === 9 ? 'SSSSSSSS' : look) + r.slice(13) : r);
+  if (mood === 'talk' && t % 2) rows[12] = rows[12].slice(0, 7) + 'SKKS' + rows[12].slice(11);
   c.clearRect(0, 0, cv.width, cv.height);
   rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { c.fillStyle = pal[ch] || '#000'; c.fillRect(x * scale, y * scale, scale, scale); } }));
 }
@@ -76,7 +77,7 @@ listen('sp', ev => {
   else if (ev.tok !== undefined) {
     setMood('talk', 'talking');
     if (!live) live = line('bot live', '');
-    live.textContent += ev.tok; logEl().scrollTop = logEl().scrollHeight;
+    live.append(h('span', { class: 'fresh', style: `--fc:${CRT.ACCENTS[ev.id % 5]}` }, ev.tok)); logEl().scrollTop = logEl().scrollHeight;   // each token lands hot, then cools
     const t = h('div', {}, h('b', {}, JSON.stringify(ev.tok).slice(1, -1) || ' '), h('span', { class: 'faint' }, `#${ev.id}`));
     $('#ticker').prepend(t); while ($('#ticker').children.length > 60) $('#ticker').lastChild.remove();
     if (Math.random() < .5) sfx.key();
@@ -112,7 +113,7 @@ $('#send').addEventListener('click', go);
 $('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); go(); } else if (e.key.length === 1) sfx.key(); });
 
 (async () => {
-  await CRT.init({ title: 'SPINNER', logo: 'snape', bootLines: [
+  await CRT.init({ title: 'SPINNER', logo: 'spinner', theme: 'cyan', bootLines: [
     'SNAPE SPINNER v1.0', '', 'NPU ......... reference machine + fast mode (board: soon)', 'KV CACHE .... cleared',
     'TOKENIZER ... standing by', 'PYTHON ...... private env  OK', ''] });
   await initAvatar(); setMood('idle', 'zzz');

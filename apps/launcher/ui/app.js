@@ -2,7 +2,7 @@
 const { $, h, sfx, toast, invoke, listen, burst, type, sleep } = CRT;
 const ABOUT = {
   Potionmaster: ['potionmaster', 'Brews HuggingFace models into SNAPE images: pick a model, see its speed on the FPGA and the chip, compare, compile.'],
-  Spinner: ['snape', 'Chats with compiled images on the bit-exact SNAPE reference machine or in fast mode (and on the ZCU102 board, soon).'],
+  Spinner: ['spinner', 'Chats with compiled images on the bit-exact SNAPE reference machine or in fast mode (and on the ZCU102 board, soon).'],
 };
 let rel = null, st = null, working = {};
 
@@ -25,7 +25,7 @@ async function cards() {
     }
     [...btns.querySelectorAll('[disabled]')].forEach(b => { if (b.getAttribute('disabled') === 'null') b.removeAttribute('disabled'); });
     const art = await CRT.sprite(logo, 6, 'color');
-    box.append(h('div', { class: 'frame card' + (a.installed ? ' hot' : '') }, h('span', { class: 'label' }, a.installed ? 'installed' : 'not installed'), art,
+    box.append(h('div', { class: 'frame card tilt' + (a.installed ? ' hot rainbow' : '') }, h('span', { class: 'label' }, a.installed ? 'installed' : 'not installed'), art,
       h('div', { class: 'col', style: 'gap:0' }, h('h2', {}, a.name), h('div', { class: 'what' }, what),
         h('div', { class: 'ver faint' }, a.installed ? `version ${a.version || '?'}${newer ? `  ->  ${rel.tag} available` : ''}` : rel?.tag ? `latest ${rel.tag}` : 'no release found'),
         bar, btns)));
@@ -60,7 +60,7 @@ async function remove(name) {
 }
 
 (async () => {
-  await CRT.init({ title: 'SNAPE', logo: 'snape', bootLines: [
+  await CRT.init({ title: 'SNAPE', logo: 'snape', theme: 'green', bootLines: [
     'SNAPE LAUNCHER v1.0', '', 'open NPU decode engine: RTL, compiler, quantiser, runtime', 'PROBING RELEASES ... ', ''] });
   type($('#intro'), 'pick an app. each one installs for you only, with its own private Python.', 16, false);
   await cards().catch(e => toast(String(e), true));

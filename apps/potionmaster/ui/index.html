@@ -47,23 +47,23 @@
         <div class="frame hero dither" id="hero">
           <canvas id="cauldron" class="px" width="96" height="72" aria-hidden="true"></canvas>
           <div class="hero-text">
-            <h2 id="hero-title">Pick a model</h2>
+            <h2 id="hero-title" class="chroma">Pick a model</h2>
             <div id="hero-sub" class="dim">The cauldron shows weight size, instructions per token and modelled tokens/s on the ZCU102 FPGA and the Snape chip.</div>
           </div>
         </div>
-        <div class="stats row" id="stats" hidden>
-          <div class="frame stat"><span class="label">weights</span><div class="big" id="s-gb">-</div><div class="dim">GB</div></div>
-          <div class="frame stat"><span class="label">program</span><div class="big" id="s-instr">-</div><div class="dim">instr / token</div></div>
-          <div class="frame stat"><span class="label">kv cache</span><div class="big" id="s-kv">-</div><div class="dim">MB at full context</div></div>
-          <div class="frame stat"><span class="label">family</span><div class="big" id="s-fam">-</div><div class="dim" id="s-shape">-</div></div>
+        <div class="stats row focusgroup" id="stats" hidden>
+          <div class="frame stat tilt"><span class="label">weights</span><div class="big" id="s-gb">-</div><div class="dim">GB</div></div>
+          <div class="frame stat tilt"><span class="label">program</span><div class="big" id="s-instr">-</div><div class="dim">instr / token</div></div>
+          <div class="frame stat tilt"><span class="label">kv cache</span><div class="big" id="s-kv">-</div><div class="dim">MB at full context</div></div>
+          <div class="frame stat tilt"><span class="label">family</span><div class="big" id="s-fam">-</div><div class="dim" id="s-shape">-</div></div>
         </div>
-        <div class="frame" id="speed" hidden><span class="label">modelled tokens / s</span><div id="speed-rows" class="col"></div></div>
+        <div class="frame" id="speed" data-zoom hidden><span class="label">modelled tokens / s</span><div id="speed-rows" class="col"></div></div>
       </div>
     </section>
 
     <!-- COMPARE -->
     <section id="compare" class="page">
-      <div class="frame"><span class="label">compare</span>
+      <div class="frame" data-zoom><span class="label">compare</span>
         <div class="row"><div class="dim grow">Plans you add from the Lab line up here. Speeds at position 0, on a log scale.</div><button class="btn" id="cmp-clear">Clear</button></div>
         <div id="cmp" class="col" style="margin-top:12px"></div>
       </div>
@@ -81,7 +81,7 @@
             <div class="row"><button class="btn main" id="c-go" disabled>&#9881; Start compile</button><button class="btn" id="c-spin" hidden>&#9654; Open in Spinner</button></div>
           </div>
         </div>
-        <div class="frame"><span class="label">log</span><pre id="c-log" class="log"></pre></div>
+        <div class="frame" data-zoom><span class="label">log</span><pre id="c-log" class="log"></pre></div>
       </div>
     </section>
 

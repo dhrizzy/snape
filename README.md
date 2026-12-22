@@ -12,7 +12,7 @@ memory; nothing in the hardware is model-specific.
 | Compiler (HF model -> `.mpub` image) | **Potionmaster** | `compiler/potionmaster/` |
 | Quantiser (weights -> Q4_0/Q8_0/BF16, DDR packing) | **HBPrince** | `compiler/potionmaster/hbprince.py` |
 | Host runtime (loads images, runs the token loop) | **Spinner** | `spinner/spinner.py` |
-| Compiler app (plan, compile, browse images) | **Potionmaster app** | `app/` (Rust desktop UI) + `compiler/pm_cli.py` |
+| Desktop apps (launcher, compiler UI, chat) | **SNAPE / Potionmaster / Spinner** | `apps/` (Tauri) + `compiler/pm_cli.py`, `spinner/sp_cli.py` |
 
 ## Model families (bit-exact reference + Potionmaster, Phase 2)
 
@@ -59,19 +59,30 @@ Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (referen
 | `rtl/`, `tb/` | SystemVerilog blocks and their cocotb tests |
 | `vivado/` | ZCU102 build (`scripts/build_zcu102.tcl`: PS + 4 HP lanes + HPC0 + HPM0 -> bitstream + XSA) |
 | `spinner/` | Host runtime: `.snp` images, ZCU102 `/dev/mem` backend, reference backend, greedy token loop |
-| `app/` | Potionmaster desktop app (Rust, Windows/macOS/Linux); backend `compiler/pm_cli.py` (JSON CLI) |
+| `apps/` | Desktop apps (Tauri, Windows/macOS/Linux): Launcher, Potionmaster, Spinner; shared pixel kit in `apps/shared` |
+| `site/` | Project website (GitHub Pages) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
 
-## Potionmaster app (desktop UI for the compiler)
+## Desktop apps
 
-Native Rust + [Slint](https://slint.dev) app: pick a model, weight format, context and KV format; **Plan** shows weight
-size, instructions/token and modelled tok/s (ZCU102 and the Snape chip) with animated bars; **Compile image** writes a
-`.snp` image to `build/images/` for Spinner. The UI only redraws while something animates.
+Three native apps in a green-phosphor pixel style, installed from the latest GitHub Release:
 
-```
-cd app && cargo build --release        # Windows / macOS / Linux (Linux: apt install libfontconfig1-dev libxkbcommon-dev)
-```
+- **SNAPE** (launcher): installs, updates, starts and removes the other two, per user, no admin rights.
+- **Potionmaster**: pick a HuggingFace model, see weight size, instructions/token and modelled tok/s on the ZCU102 and
+  the Snape chip, compare models, compile a `.snp` image, hand it to Spinner.
+- **Spinner**: chat with an image on the bit-exact reference machine, or in fast mode (same program, float32 GEMVs).
 
-It runs `compiler/pm_cli.py` with the Python in `SNAPE_PYTHON` (default `python`/`python3`; needs numpy, torch,
-transformers) and finds the repo from its own location or `SNAPE_ROOT`. CI (`.github/workflows/app.yml`) builds it on all
-three OSes and uploads the binaries as artifacts.
+| | |
+|---|---|
+| ![Potionmaster Lab](site/shots/potionmaster-lab.png) | ![Potionmaster Compare](site/shots/potionmaster-compare.png) |
+| ![Potionmaster Cauldron](site/shots/potionmaster-cauldron.png) | ![Any panel opens big](site/shots/potionmaster-focus.png) |
+| ![Spinner chat](site/shots/spinner-chat.png) | ![Spinner session opened big](site/shots/spinner-focus.png) |
+| ![Launcher](site/shots/launcher.png) | ![Boot sequence](site/shots/boot.png) |
+| ![Website](site/shots/site-home.png) | ![Website terminal](site/shots/site-terminal.png) |
+
+Screenshots: the real app UIs, driven by recorded SNAPE output (`site/data`: Potionmaster plans and Qwen3-0.6B replies).
+
+Each app ships its own Python (python-build-standalone + numpy/tokenizers) and runs it isolated (`python -I`), so the
+user's own Python is never used or changed. Models are read straight from HuggingFace (`compiler/hfio.py`, no torch).
+Installers come from `.github/workflows/apps.yml`; to build locally: `python apps/build.py`, then
+`npx @tauri-apps/cli@2 build` inside `apps/<app>`. Images live in the per-user `SNAPE/images` data folder.

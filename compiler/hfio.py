@@ -4,6 +4,7 @@ shapes (header bytes only, via HTTP range requests) and weights (BF16/F16/F32 ->
 Files are cached under $SNAPE_CACHE (default ~/.cache/snape/hf/<repo>/). Gated repos read $HF_TOKEN.
 """
 import json
+import re
 import os
 import struct
 import urllib.request
@@ -97,6 +98,22 @@ def _alias(tensors, cfg):
         tensors['lm_head.weight'] = tensors['model.embed_tokens.weight']
     for k in [k for k in tensors if k.startswith('model.language_model.')]:           # multimodal checkpoints
         tensors['model.' + k[len('model.language_model.'):]] = tensors.pop(k)
+    # per-expert checkpoint tensors (Qwen3-MoE: mlp.experts.<e>.gate_proj/up_proj/down_proj) -> the fused
+    # transformers >= 5 layout the compiler reads: gate_up_proj [E, 2F, H], down_proj [E, H, F]
+    groups = {}
+    for k in list(tensors):
+        m = re.match(r'(.*\.experts\.)(\d+)\.(gate|up|down)_proj\.weight$', k)
+        if m:
+            groups.setdefault(m[1], {}).setdefault(int(m[2]), {})[m[3]] = tensors.pop(k)
+    for pre, ex in groups.items():
+        E = len(ex)
+        g0, d0 = ex[0]['gate'], ex[0]['down']
+        if all(np.asarray(ex[e][p]).strides == (0, 0) for e in ex for p in ('gate', 'up', 'down')):   # shapes only
+            tensors[pre + 'gate_up_proj'] = np.broadcast_to(np.float32(0.01), (E, 2 * g0.shape[0], g0.shape[1]))
+            tensors[pre + 'down_proj'] = np.broadcast_to(np.float32(0.01), (E,) + d0.shape)
+        else:
+            tensors[pre + 'gate_up_proj'] = np.stack([np.concatenate([ex[e]['gate'], ex[e]['up']]) for e in range(E)])
+            tensors[pre + 'down_proj'] = np.stack([ex[e]['down'] for e in range(E)])
     return tensors
 
 
@@ -142,4 +159,8 @@ if __name__ == '__main__':   # self-check of the BF16 widening and header parsin
     w = weights(str(d))
     assert np.array_equal(w['lm_head.weight'], (bf.astype(np.uint32) << 16).view(np.float32)), w
     assert shapes(str(d))['model.embed_tokens.weight'].shape == (2, 2)
+    e = {f'model.layers.0.mlp.experts.{i}.{p}_proj.weight': np.full((3, 2) if p != 'down' else (2, 3), i + 1, np.float32) for i in range(2) for p in ('gate', 'up', 'down')}
+    f = _alias(e, None)
+    assert f['model.layers.0.mlp.experts.gate_up_proj'].shape == (2, 6, 2) and f['model.layers.0.mlp.experts.down_proj'].shape == (2, 2, 3)
+    assert f['model.layers.0.mlp.experts.gate_up_proj'][1].min() == 2
     print('hfio self-check ok')

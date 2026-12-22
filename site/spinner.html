@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en" data-theme="cyan">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spinner</title>
+<link rel="icon" href="shared/spinner.png">
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="site.css">
+<style>
+  .demo { display: grid; grid-template-columns: 1fr 240px; gap: 20px; }
+  .chat { height: 380px; overflow: auto; font-size: 25px; white-space: pre-wrap; }
+  .chat .you { color: var(--sun); margin-top: 12px; } .chat .you::before { content: 'YOU> '; font: 12px var(--title); color: var(--g2); }
+  .chat .bot::before { content: 'SNAPE> '; font: 12px var(--title); color: var(--g2); }
+  .chat .live::after { content: '\2588'; animation: blink .8s steps(1) infinite; }
+  .fresh { animation: fresh 700ms ease-out; } @keyframes fresh { from { color: var(--fc); text-shadow: 0 0 10px var(--fc); } }
+  .tick { height: 300px; overflow: hidden; font-size: 18px; display: flex; flex-direction: column-reverse; mask-image: linear-gradient(to top, #000 70%, transparent); }
+  .tick div { display: flex; justify-content: space-between; animation: tin 160ms ease-out; }
+  .bubble-dots span { display: inline-block; animation: dot 1s infinite; } .bubble-dots span:nth-child(2) { animation-delay: .15s; } .bubble-dots span:nth-child(3) { animation-delay: .3s; }
+  @keyframes dot { 30% { transform: translateY(-6px); color: var(--pink); } }
+  @media (max-width: 900px) { .demo { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="screen">
+  <nav class="site"><a class="brand" href="index.html"><canvas id="logo"></canvas><span class="t">SNAPE</span></a><span class="grow"></span>
+    <span class="links row"><a href="index.html">Home</a><a href="launcher.html">Launcher</a><a href="potionmaster.html">Potionmaster</a><a href="spinner.html">Spinner</a><a href="https://github.com/dhrizzy/snape">GitHub</a></span>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button><button class="tog" id="tog-snd" title="Sound">SND</button></nav>
+  <div class="wrap">
+    <div class="hero">
+      <div class="col">
+        <div class="kicker" data-scramble>// the runtime</div>
+        <h1>Spinner</h1>
+        <p>Talks to models compiled for SNAPE. Run them on the <span class="hot">bit-exact reference machine</span> (exactly what the chip computes),
+           in <span class="pink">fast mode</span> for quick chats, or on the <span class="sun">ZCU102 board</span> once it is up. Tokens stream in live with their speed.</p>
+        <div class="row"><a class="btn main" href="#try">&#9654; Watch it talk</a><a class="btn" href="launcher.html">&#8595; Get it via the launcher</a></div>
+      </div>
+      <div class="art" id="hero-art"></div>
+    </div>
+    <section id="try" class="reveal"><h2 class="sec fxt">Replay a real session</h2>
+      <div class="demo">
+        <div class="frame" data-zoom><span class="label">session &middot; <span id="mdl"></span></span><div class="chat" id="chat"></div>
+          <hr><div class="chips" id="prompts"></div></div>
+        <div class="col">
+          <div class="frame"><span class="label">speed</span><div class="big" id="tps">-</div><div class="dim">tokens / s (replay)</div></div>
+          <div class="frame"><span class="label">token stream</span><div class="tick" id="tick"></div></div>
+        </div>
+      </div>
+      <div class="faint" style="margin-top:10px">Each reply is the real greedy output of the compiled Qwen3-0.6B W8 image, recorded from Spinner; the app runs your own prompts.</div>
+    </section>
+    <section class="reveal"><div class="grid3">
+      <div class="frame feat tilt"><span class="label">exact</span><h2>Bit-exact</h2><p>The reference machine executes the same program the chip runs, word for word.</p></div>
+      <div class="frame feat tilt"><span class="label">fast</span><h2>Fast mode</h2><p>Same program with float32 BLAS GEMVs: same answers in practice, a few times quicker.</p></div>
+      <div class="frame feat tilt"><span class="label">board</span><h2>ZCU102</h2><p>Drives the FPGA through AXI-Lite and /dev/mem: cycles and stalls per token, straight from hardware.</p></div>
+    </div></section>
+    <section class="reveal"><h2 class="sec fxt">Screenshots</h2><div class="shots" id="shot-grid"></div></section>
+    <footer class="site">Spinner is part of SNAPE. <a href="index.html">Back home</a></footer>
+  </div>
+</div>
+<script src="shared/crt.js"></script>
+<script src="site.js"></script>
+<script>
+(async () => {
+  const { $, h, sprite, burst, sfx, sleep } = CRT;
+  await SITE.init({ title: 'SPINNER', logo: 'spinner', theme: 'cyan' });
+  const big = await sprite('spinner', 18, 'color'); $('#hero-art').append(big); big.reveal(900);
+  big.addEventListener('click', () => { burst(big, 70); sfx.blip(); });
+  const data = await fetch('data/demo_chats.json').then(r => r.json());
+  $('#mdl').textContent = `${data.model} ${data.fmt}`;
+  let busy = false;
+  async function play(ch) {
+    if (busy) return; busy = true;
+    const box = $('#chat'); box.append(h('div', { class: 'you' }, ch.prompt));
+    const think = h('div', { class: 'bot bubble-dots' }, h('span', {}, '.'), h('span', {}, '.'), h('span', {}, '.')); box.append(think); box.scrollTop = box.scrollHeight;
+    await sleep(500); think.remove();
+    const d = h('div', { class: 'bot live' }); box.append(d);
+    const ms = 1000 * ch.secs / (ch.tokens.length + ch.prompt.split(' ').length);
+    for (const [i, t] of ch.tokens.entries()) {
+      d.append(h('span', { class: 'fresh', style: `--fc:${CRT.ACCENTS[ch.ids[i] % 5]}` }, t)); box.scrollTop = box.scrollHeight;
+      $('#tick').prepend(h('div', {}, h('b', { class: 'hot' }, JSON.stringify(t).slice(1, -1)), h('span', { class: 'faint' }, '#' + ch.ids[i])));
+      $('#tps').textContent = (1000 / ms).toFixed(1); if (i % 2) sfx.key(); await sleep(Math.min(120, ms));
+    }
+    d.classList.remove('live'); busy = false;
+  }
+  $('#prompts').replaceChildren(...data.chats.map(ch => h('button', { class: 'chip', onclick: () => play(ch) }, ch.prompt)));
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); play(data.chats[0]); } }); io.observe($('#chat'));
+  for (const [f, t] of [['spinner-chat', 'Chatting'], ['spinner-focus', 'Session opened big']])
+    $('#shot-grid').append(h('figure', {}, h('img', { class: 'shot', src: `shots/${f}.png`, alt: t, loading: 'lazy', onerror: function () { this.closest('figure').remove(); }, onclick: function () { CRT.focus(h('div', { class: 'frame' }, h('span', { class: 'label' }, t), h('img', { src: this.src, style: 'width:100%;display:block' }))); } }), h('figcaption', {}, t)));
+})();
+</script>
+</body>
+</html>

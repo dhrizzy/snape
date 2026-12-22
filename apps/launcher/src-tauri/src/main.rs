@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn picks_this_os_asset() {
         let names = ["Potionmaster_1.0.0_x64-setup.exe", "Potionmaster_1.0.0_x64.dmg", "Potionmaster_1.0.0_aarch64.dmg",
-                     "Potionmaster_1.0.0_amd64.AppImage", "Spinner_1.0.0_x64-setup.exe", "Spinner_1.0.0_amd64.AppImage", "Spinner_1.0.0_x64.dmg"];
+                     "Potionmaster_1.0.0_amd64.AppImage", "Spinner_1.0.0_x64-setup.exe", "Spinner_1.0.0_amd64.AppImage", "Spinner_1.0.0_x64.dmg", "Spinner_1.0.0_aarch64.dmg"];
         let assets: Vec<Value> = names.iter().map(|n| json!({ "name": n })).collect();
         let p = pick_asset(&assets, "Potionmaster").unwrap()["name"].as_str().unwrap().to_string();
         let s = pick_asset(&assets, "Spinner").unwrap()["name"].as_str().unwrap().to_string();

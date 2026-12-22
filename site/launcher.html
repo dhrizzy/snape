@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" data-theme="green">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SNAPE Launcher</title>
+<link rel="icon" href="shared/snape.png">
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="site.css">
+<style>
+  .inst { height: 280px; overflow: auto; font-size: 22px; }
+  .inst .ok { color: var(--lime); } .inst .s { color: var(--sky); }
+  .flow { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  .flow .frame { text-align: center; } .flow .big { font-size: 46px; }
+  @media (max-width: 900px) { .flow { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<div id="screen">
+  <nav class="site"><a class="brand" href="index.html"><canvas id="logo"></canvas><span class="t">SNAPE</span></a><span class="grow"></span>
+    <span class="links row"><a href="index.html">Home</a><a href="launcher.html">Launcher</a><a href="potionmaster.html">Potionmaster</a><a href="spinner.html">Spinner</a><a href="https://github.com/dhrizzy/snape">GitHub</a></span>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button><button class="tog" id="tog-snd" title="Sound">SND</button></nav>
+  <div class="wrap">
+    <div class="hero">
+      <div class="col">
+        <div class="kicker" data-scramble>// start here</div>
+        <h1>Launcher</h1>
+        <p>One small download. It finds the newest <span class="sun">Potionmaster</span> and <span class="sky">Spinner</span> for your system, installs them
+           for your user only (no admin), keeps them updated and starts them. Each app carries its own <span class="pink">private Python</span>, so nothing touches yours.</p>
+        <div class="row"><a class="btn main" href="#get">&#8595; Download</a><a class="btn" href="#how">How it works</a></div>
+      </div>
+      <div class="art" id="hero-art"></div>
+    </div>
+    <section id="how" class="reveal"><div class="flow focusgroup">
+      <div class="frame tilt"><span class="label">1</span><div class="big pink">&#8595;</div><div>download the launcher</div></div>
+      <div class="frame tilt"><span class="label">2</span><div class="big sun">&#9670;</div><div>pick Potionmaster or Spinner</div></div>
+      <div class="frame tilt"><span class="label">3</span><div class="big sky">&#9881;</div><div>it installs, per user, with its own Python</div></div>
+      <div class="frame tilt"><span class="label">4</span><div class="big lime">&#9654;</div><div>start, update or remove any time</div></div>
+    </div></section>
+    <section class="reveal"><h2 class="sec fxt">What an install looks like</h2>
+      <div class="frame" data-zoom><span class="label">launcher log (illustration)</span><div class="inst" id="inst"></div>
+        <div class="row" style="margin-top:8px"><button class="btn" id="again">&#8635; Run it again</button></div></div></section>
+    <section id="get" class="reveal"><div class="frame rainbow"><span class="label">download</span><div class="dim" id="note">Windows, macOS (Apple silicon) and Linux.</div><div class="dl" id="dl"></div>
+      <div class="faint" style="margin-top:10px">Unsigned for now: Windows SmartScreen says "More info &rarr; Run anyway"; on macOS right-click &rarr; Open the first time.</div></div></section>
+    <section class="reveal"><h2 class="sec fxt">Screenshots</h2><div class="shots" id="shot-grid"></div></section>
+    <footer class="site">The launcher is part of SNAPE. <a href="index.html">Back home</a></footer>
+  </div>
+</div>
+<script src="shared/crt.js"></script>
+<script src="site.js"></script>
+<script>
+(async () => {
+  const { $, h, sprite, burst, sfx, sleep } = CRT;
+  await SITE.init({ title: 'LAUNCHER', logo: 'snape', theme: 'green' });
+  const big = await sprite('snape', 16, 'color'); $('#hero-art').append(big); big.reveal(1000);
+  big.addEventListener('click', () => { burst(big, 70); sfx.ok(); });
+  const steps = [['s', '> latest release ... v1.0.0'], ['', '  Potionmaster_1.0.0 for this system'], ['', '  downloading ['], ['ok', '  installed for this user (no admin)'],
+                 ['', '  private Python 3.12 + numpy ready'], ['s', '> Spinner_1.0.0'], ['', '  downloading ['], ['ok', '  installed, snape-spinner:// links registered'], ['ok', '> both apps ready. press START.']];
+  let run = 0;
+  async function demo() {
+    const me = ++run, box = $('#inst'); box.replaceChildren();
+    for (const [c, s] of steps) {
+      if (me !== run) return;
+      const d = h('div', { class: c }, s); box.append(d);
+      if (s.endsWith('[')) { for (let i = 0; i < 24; i++) { if (me !== run) return; d.textContent = s + '#'.repeat(i + 1).padEnd(24, '.') + `] ${Math.round((i + 1) / 24 * 100)}%`; await sleep(40); } }
+      sfx.key(); await sleep(260);
+    }
+    sfx.ok(); burst(box, 30);
+  }
+  $('#again').addEventListener('click', demo);
+  const io = new IntersectionObserver(es => { if (es[0].isIntersecting) { io.disconnect(); demo(); } }); io.observe($('#inst'));
+  SITE.downloads($('#dl'), 'SNAPE', $('#note'));
+  for (const [f, t] of [['launcher', 'Launcher']])
+    $('#shot-grid').append(h('figure', {}, h('img', { class: 'shot', src: `shots/${f}.png`, alt: t, loading: 'lazy', onerror: function () { this.closest('figure').remove(); }, onclick: function () { CRT.focus(h('div', { class: 'frame' }, h('span', { class: 'label' }, t), h('img', { src: this.src, style: 'width:100%;display:block' }))); } }), h('figcaption', {}, t)));
+})();
+</script>
+</body>
+</html>

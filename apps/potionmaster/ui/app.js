@@ -32,11 +32,11 @@ function cauldron(cv) {
     for (let y = 2; y < 9; y++) { const half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((y - 4) / 24, 2))) * rim) - 2; px(cx - half, top + y, y < 4 ? G[2] : G[1], half * 2, 1); }   // brew
     const wob = Math.sin(t / 8) * 1.2;                                   // liquid surface
     for (let x = -rim + 2; x < rim - 2; x++) px(cx + x, top + 1 + Math.round(Math.sin((x + t / 2) / 4) * .8 * (1 + heat) + wob * (x / rim)), G[3]);
-    if (Math.random() < .12 + heat * .6) bubbles.push({ x: cx - rim + 6 + Math.random() * (rim * 2 - 12), y: top + 6, r: Math.random() < .3 ? 2 : 1, v: .3 + Math.random() * .5 });
+    if (Math.random() < .12 + heat * .6) bubbles.push({ x: cx - rim + 6 + Math.random() * (rim * 2 - 12), y: top + 6, r: Math.random() < .3 ? 2 : 1, v: .3 + Math.random() * .5, c: Math.random() < .4 ? CRT.ACCENTS[(Math.random() * 5) | 0] : null });
     bubbles = bubbles.filter(b => {
       b.y -= b.v; b.x += Math.sin(b.y / 3) * .2;
       if (b.y < top - 1) { if (Math.random() < .5) { steam.push({ x: b.x, y: top - 4, life: 40 }); if (heat > .5 && Math.random() < .2) sfx.bubble(); } return false; }
-      px(b.x, b.y, G[4], b.r, b.r); return true;
+      px(b.x, b.y, b.c || G[4], b.r, b.r); return true;
     });
     if (Math.random() < heat * .3) steam.push({ x: cx - 20 + Math.random() * 40, y: top - 4, life: 50 });
     steam = steam.filter(s => { s.y -= .35; s.x += Math.sin((s.life + t) / 6) * .3; s.life--; if (s.life % 2) px(s.x, s.y, s.life > 25 ? G[2] : G[1]); return s.life > 0; });
@@ -49,13 +49,13 @@ const pots = [cauldron($('#cauldron')), cauldron($('#cauldron2'))];
 const heat = v => pots.forEach(p => p.heat(v));
 
 // ---------------- tabs and chip groups
-function tab(name) {
+function tab(name, e) {
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('on', t.dataset.tab === name));
-  document.querySelectorAll('.page').forEach(p => p.classList.toggle('on', (p.dataset.page || p.id) === name));
+  document.querySelectorAll('.page').forEach(p => { const on = (p.dataset.page || p.id) === name; if (on) CRT.wipeFrom(e, p); p.classList.toggle('on', on); });
   if (name === 'shelf') shelf();
   if (name === 'compare') drawCompare();
 }
-document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => tab(t.dataset.tab)));
+document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', e => tab(t.dataset.tab, e)));
 addEventListener('keydown', e => { if (e.altKey || e.ctrlKey || e.target.closest('input,textarea')) return; const n = '1234'.indexOf(e.key); if (n >= 0) tab(['lab', 'compare', 'cauldron', 'shelf'][n]); });
 document.querySelectorAll('[data-group]').forEach(g => g.addEventListener('click', e => {
   const b = e.target.closest('.chip'); if (!b) return;
@@ -140,7 +140,7 @@ function drawCompare() {
   for (const p of compares) {
     const bars = h('div', { class: 'bars' });
     for (const r of p.perf.filter(r => r.pos === 0)) {
-      const fill = h('div', { class: 'fill' }); setTimeout(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`, 50);
+      const fill = h('div', { class: 'fill ' + (r.hw.startsWith('ZCU') ? '' : r.hw.includes('aggr') ? 'sky' : 'pink') }); setTimeout(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`, 50);
       bars.append(h('div', { class: 'cmp-bar' }, h('span', { class: 'dim' }, short(r.hw)), h('div', {}, fill), h('span', { class: 'hot' }, `${r.tok_s.toLocaleString()} t/s`)));
     }
     box.append(h('div', { class: 'cmp-row' }, h('div', {}, h('div', { class: 'hot' }, p.model.split('/').pop()),
@@ -160,9 +160,9 @@ listen('pm-progress', p => {
 $('#c-go').addEventListener('click', async () => {
   if (!plan || compiling) return;
   compiling = true; $('#c-go').disabled = true; $('#c-spin').hidden = true; heat(1); $('#c-log').textContent = '';
-  log(`> compile ${plan.model} ${plan.fmt} ctx=${plan.ctx}`);
-  try {
-    const ctx = Math.min(Number(plan.ctx), 2048);   // shortcut: chat images capped at 2K context (KV memory on the reference machine); raise once the board runs
+  const ctx = Math.min(Number(plan.ctx), 2048);
+  log(`> compile ${plan.model} ${plan.fmt} ctx=${ctx}`);
+  try {   // shortcut: chat images capped at 2K context (KV memory on the reference machine); raise once the board runs
     const r = await invoke('pm', { args: ['compile', plan.model, '--fmt', plan.fmt, '--ctx', String(ctx)] });
     log(`> done: ${r.file} (${r.mb} MB, ${r.instr} instr/token, ${r.secs}s)`); $('#c-bar').firstElementChild.style.width = '100%';
     $('#c-title').textContent = 'Potion ready!'; burst($('#cauldron2'), 120); sfx.ok(); toast(`compiled ${r.file}`);
@@ -193,7 +193,7 @@ $('#shelf-open').addEventListener('click', () => invoke('open_path', { path: pat
 
 // ---------------- start
 (async () => {
-  await CRT.init({ title: 'POTIONMASTER', logo: 'potionmaster', bootLines: [
+  await CRT.init({ title: 'POTIONMASTER', logo: 'potionmaster', theme: 'amber', bootLines: [
     'SNAPE ALCHEMY BIOS v1.0   (c) the SNAPE project', '', 'CPU ........ host OK', 'MEMORY ..... 640K should be enough  OK',
     'PYTHON ..... private env, not your global one  OK', 'CAULDRON ... lit', 'LOADING SPELLBOOK: llama qwen3 gemma3 granite-moe granite-4-h', ''] });
   try { paths = await invoke('paths'); $('#shelf-dir').textContent = paths.images; } catch (e) { $('#shelf-dir').textContent = String(e); }

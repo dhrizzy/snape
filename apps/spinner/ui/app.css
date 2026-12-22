@@ -6,7 +6,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 .pill { border: 1px solid var(--g4); padding: 4px 10px; font: 11px var(--title); text-transform: uppercase; }
 .pill.live { color: var(--g); border-color: var(--g2); animation: pulse 2s infinite; }
 .avatar-box { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-#avatar canvas { width: 176px; height: 160px; animation: bob 2.4s steps(4) infinite; }
+#avatar canvas { width: 162px; height: 153px; animation: bob 2.4s steps(4) infinite; }
 @keyframes bob { 50% { transform: translateY(-4px); } }
 #mood { font-size: 11px; }
 .imgs { max-height: 190px; overflow: auto; gap: 4px; }
@@ -33,3 +33,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 @keyframes tick { from { transform: translateX(30px); opacity: 0; } }
 .foot { display: flex; padding: 6px 16px; border-top: 2px solid var(--g4); font-size: 18px; }
 @media (max-width: 1100px) { .side2 { display: none; } }
+
+.fresh { animation: fresh 700ms ease-out; }
+@keyframes fresh { from { color: var(--fc); text-shadow: 0 0 10px var(--fc); } }
+.log .you { color: var(--sun); }

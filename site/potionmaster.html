@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="amber">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potionmaster</title>
+<link rel="icon" href="shared/potionmaster.png">
+<link rel="stylesheet" href="shared/crt.css">
+<link rel="stylesheet" href="site.css">
+<style>
+  .planner { display: grid; grid-template-columns: 320px 1fr; gap: 20px; }
+  .hw { display: grid; grid-template-columns: 170px 1fr 120px; gap: 10px; align-items: center; margin: 8px 0; }
+  .hw .fill { height: 18px; background: repeating-linear-gradient(90deg, var(--g) 0 8px, transparent 8px 10px); width: 0; transition: width 600ms cubic-bezier(.2, 1.2, .4, 1); box-shadow: 0 0 10px rgba(var(--rgb), .4); }
+  .hw.cr .fill { background: repeating-linear-gradient(90deg, var(--pink) 0 8px, transparent 8px 10px); box-shadow: 0 0 10px rgba(255, 95, 210, .4); }
+  .hw .v { text-align: right; font-size: 28px; color: var(--hi); }
+  .kv { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 16px; }
+  #pot { width: 288px; height: 216px; }
+  @media (max-width: 900px) { .planner, .kv { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div id="screen">
+  <nav class="site"><a class="brand" href="index.html"><canvas id="logo"></canvas><span class="t">SNAPE</span></a><span class="grow"></span>
+    <span class="links row"><a href="index.html">Home</a><a href="launcher.html">Launcher</a><a href="potionmaster.html">Potionmaster</a><a href="spinner.html">Spinner</a><a href="https://github.com/dhrizzy/snape">GitHub</a></span>
+    <button class="tog" id="tog-fx" title="CRT effects">FX</button><button class="tog" id="tog-snd" title="Sound">SND</button></nav>
+  <div class="wrap">
+    <div class="hero">
+      <div class="col">
+        <div class="kicker" data-scramble>// the compiler</div>
+        <h1>Potionmaster</h1>
+        <p>Brews HuggingFace checkpoints into SNAPE images. Pick a model and a weight format and it tells you how big it is, how many
+           instructions a token takes and how fast it runs on the <span class="sun">ZCU102 FPGA</span> and the <span class="pink">Snape chip</span>. Then one button compiles it.</p>
+        <div class="row"><a class="btn main" href="#try">&#9654; Try it here</a><a class="btn" href="launcher.html">&#8595; Get it via the launcher</a></div>
+      </div>
+      <div class="art" id="hero-art"></div>
+    </div>
+
+    <section id="try" class="reveal"><h2 class="sec fxt">Brew a plan</h2>
+      <div class="planner">
+        <div class="col">
+          <div class="frame"><span class="label">model</span><div class="chips" id="models"></div></div>
+          <div class="frame"><span class="label">weights</span><div class="chips" id="fmts"></div></div>
+          <canvas id="pot" class="px" width="96" height="72" aria-hidden="true"></canvas>
+        </div>
+        <div class="col">
+          <div class="kv focusgroup">
+            <div class="frame tilt"><span class="label">weights</span><div class="big" id="gb">-</div><div class="dim">GB</div></div>
+            <div class="frame tilt"><span class="label">program</span><div class="big" id="ins">-</div><div class="dim">instr / token</div></div>
+            <div class="frame tilt"><span class="label">kv @ 8K</span><div class="big" id="kvmb">-</div><div class="dim">MB</div></div>
+          </div>
+          <div class="frame" data-zoom><span class="label">modelled tokens / s (log scale)</span><div id="bars"></div><div class="faint" id="busy" style="margin-top:8px"></div></div>
+        </div>
+      </div>
+      <div class="faint" style="margin-top:10px">These are real Potionmaster plans (snape-perf model, position 0). The app plans any HuggingFace model; this page carries a few.</div>
+    </section>
+
+    <section class="reveal"><div class="grid3">
+      <div class="frame feat tilt"><span class="label">lab</span><h2>Search HuggingFace</h2><p>Type a model id with live suggestions, or tap a preset. Plans take well under a second: only tensor headers are fetched.</p></div>
+      <div class="frame feat tilt"><span class="label">compare</span><h2>Side by side</h2><p>Line up models and formats on the FPGA and both chip configs.</p></div>
+      <div class="frame feat tilt"><span class="label">cauldron</span><h2>Compile</h2><p>Downloads the checkpoint once, packs it and drops the image on the shelf, one click from Spinner.</p></div>
+    </div></section>
+    <section class="reveal"><h2 class="sec fxt">Screenshots</h2><div class="shots" id="shot-grid"></div></section>
+    <footer class="site">Potionmaster is part of SNAPE. <a href="index.html">Back home</a></footer>
+  </div>
+</div>
+<script src="shared/crt.js"></script>
+<script src="site.js"></script>
+<script>
+(async () => {
+  const { $, h, sprite, burst, sfx } = CRT;
+  await SITE.init({ title: 'POTIONMASTER', logo: 'potionmaster', theme: 'amber' });
+  const big = await sprite('potionmaster', 16, 'color'); $('#hero-art').append(big); big.reveal(1000);
+  big.addEventListener('click', () => { burst(big, 80); sfx.bubble(); sfx.ok(); });
+  // the cauldron, hotter while a plan "brews"
+  const cv = $('#pot'), c = cv.getContext('2d'); let heat = .2, bubbles = [], t = 0;
+  (function f() { t++; const G = CRT.GREENS, A = CRT.ACCENTS, W = cv.width, H = cv.height, cx = W / 2, top = 34, rim = 30; c.clearRect(0, 0, W, H);
+    for (let i = 0; i < 26 * (.4 + heat); i++) { const x = cx - 22 + Math.random() * 44, hh = 3 + Math.random() * 10 * (.5 + heat); for (let y = 0; y < hh; y++) { c.fillStyle = y > hh * .6 ? A[4] : y > hh * .3 ? A[2] : G[4]; c.fillRect(x | 0, H - 4 - y, 1, 1); } }
+    for (let y = 0; y < 26; y++) { const half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((y - 4) / 24, 2))) * rim); c.fillStyle = '#000'; c.fillRect(cx - half, top + y, half * 2, 1); c.fillStyle = G[1]; c.fillRect(cx - half, top + y, 1, 1); c.fillRect(cx + half - 1, top + y, 1, 1); }
+    c.fillStyle = A[0]; c.fillRect(cx - rim + 2, top + 1, rim * 2 - 4, 5); c.fillStyle = G[2]; c.fillRect(cx - rim - 3, top - 2, (rim + 3) * 2, 3);
+    if (Math.random() < .15 + heat * .6) bubbles.push({ x: cx - rim + 6 + Math.random() * (rim * 2 - 12), y: top + 4, v: .3 + Math.random() * .5, c: A[(Math.random() * 5) | 0] });
+    bubbles = bubbles.filter(b => { b.y -= b.v; c.fillStyle = b.c; c.fillRect(b.x | 0, b.y | 0, 2, 2); return b.y > top - 26; });
+    heat = Math.max(.2, heat - .004); requestAnimationFrame(f); })();
+  const plans = await fetch('data/demo_plans.json').then(r => r.json());
+  const models = [...new Set(Object.keys(plans).map(k => k.split('|')[0]))];
+  let m = models[0], fmt = 'w4';
+  const chip = (box, items, cur, set) => { box.replaceChildren(...items.map(([v, l]) => h('button', { class: 'chip' + (v === cur ? ' on' : ''), onclick: e => { box.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === e.target)); set(v); } }, l))); };
+  chip($('#models'), models.map(x => [x, x.split('/')[1]]), m, v => { m = v; show(); });
+  chip($('#fmts'), [['w4', '4-bit'], ['w8', '8-bit'], ['w16', 'BF16']], fmt, v => { fmt = v; show(); });
+  const count = (el, to, dec) => { el.dataset.n = to; el.dataset.dec = dec; SITE.countUp(el); };
+  function show() {
+    const p = plans[`${m}|${fmt}`]; if (!p) return; heat = 1; sfx.bubble();
+    count($('#gb'), p.weight_gb, 2); count($('#ins'), p.instr, 0); count($('#kvmb'), p.kv_mb || 0, 0);
+    const rows = p.perf.filter(r => r.pos === 0); $('#bars').replaceChildren();
+    for (const r of rows) {
+      const fill = h('div', { class: 'fill' }), v = h('div', { class: 'v' }, '0');
+      $('#bars').append(h('div', { class: 'hw' + (r.hw.startsWith('ZCU') ? '' : ' cr') }, h('span', { class: 'dim' }, r.hw.startsWith('ZCU') ? 'ZCU102 FPGA' : r.hw.includes('aggr') ? 'chip (aggressive)' : 'Snape chip'), h('div', {}, fill), v));
+      requestAnimationFrame(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`); count(v, r.tok_s, r.tok_s < 100 ? 1 : 0);
+    }
+    $('#busy').textContent = 'FPGA time goes to: ' + Object.entries(rows[0].busy).map(([k, v]) => `${k} ${v}%`).join(' | ');
+    burst($('#pot'), 25);
+  }
+  show();
+  for (const [f, t] of [['potionmaster-lab', 'Lab with a plan'], ['potionmaster-compare', 'Compare'], ['potionmaster-cauldron', 'Cauldron compiling'], ['potionmaster-focus', 'Any panel opens big']])
+    $('#shot-grid').append(h('figure', {}, h('img', { class: 'shot', src: `shots/${f}.png`, alt: t, loading: 'lazy', onerror: function () { this.closest('figure').remove(); }, onclick: function () { CRT.focus(h('div', { class: 'frame' }, h('span', { class: 'label' }, t), h('img', { src: this.src, style: 'width:100%;display:block' }))); } }), h('figcaption', {}, t)));
+})();
+</script>
+</body>
+</html>

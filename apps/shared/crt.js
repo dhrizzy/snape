@@ -51,6 +51,13 @@ const CRT = (() => {
   // ---------------- pixel sprites from art.json; mode 'green' maps every colour to a phosphor shade by brightness
   let ART = null;
   const GREENS = ['#0a3016', '#11602a', '#22c24c', '#39ff6a', '#d8ffe2'];
+  function pal() {   // the active theme's five phosphor shades, dark to white-hot
+    const cs = getComputedStyle(document.documentElement);
+    const v = ['--g4', '--g3', '--g2', '--g', '--hi'].map(k => cs.getPropertyValue(k).trim());
+    if (v.every(Boolean)) GREENS.splice(0, 5, ...v);
+    return GREENS;
+  }
+  const ACCENTS = ['#ff5fd2', '#5fb8ff', '#ffd23a', '#b6ff3a', '#ff8a2a'];
   async function art() { return ART || (ART = await (await fetch('shared/art.json')).json()); }
   function shade(hex) {
     const n = parseInt(hex.slice(1), 16), l = (.3 * (n >> 16) + .59 * (n >> 8 & 255) + .11 * (n & 255)) / 255;
@@ -85,7 +92,7 @@ const CRT = (() => {
     if (store.get('fx', true) === false || !sparkCv) return;
     const r = el.getBoundingClientRect(), live = sparks.length;
     for (let i = 0; i < n; i++) sparks.push({ x: r.left + r.width / 2, y: r.top + r.height / 2, vx: (Math.random() - .5) * 7, vy: -Math.random() * 6 - 1,
-                                              life: 40 + Math.random() * 40, s: Math.random() < .3 ? 6 : 3, c: GREENS[2 + Math.floor(Math.random() * 3)] });
+                                              life: 40 + Math.random() * 40, s: Math.random() < .3 ? 6 : 3, c: Math.random() < .35 ? ACCENTS[Math.floor(Math.random() * 5)] : GREENS[2 + Math.floor(Math.random() * 3)] });
     if (!live) requestAnimationFrame(sparkLoop);
   }
 
@@ -125,9 +132,72 @@ const CRT = (() => {
     b.classList.add('gone'); sfx.ok(); await sleep(400); b.remove();
   }
 
+  // ---------------- interactive text: letters jump and change colour under the pointer; [data-scramble] re-scrambles on hover
+  function letters(el) {
+    if (el.dataset.lettered) return; el.dataset.lettered = '1';
+    const text = el.textContent; el.textContent = '';
+    const wrap = h('span', { class: 'letters', 'aria-label': text });
+    for (const ch of text) { const s = h('span', { 'aria-hidden': 'true' }, ch === ' ' ? '\u00a0' : ch); wrap.append(s); }
+    el.append(wrap);
+    wrap.addEventListener('pointermove', e => {
+      const t = e.target.closest('.letters > span'); if (!t || t.classList.contains('up')) return;
+      t.classList.add('up'); t.style.color = ACCENTS[Math.floor(Math.random() * ACCENTS.length)]; sfx.key();
+      setTimeout(() => { t.classList.remove('up'); t.style.color = ''; }, 260);
+    });
+  }
+  function hoverScramble(el) {
+    const text = el.textContent; let busy = false;
+    el.addEventListener('pointerenter', () => { if (busy) return; busy = true; scramble(el, text, 260); setTimeout(() => busy = false, 300); });
+  }
+  // ---------------- pointer effects: spotlight, click ripple, 3D tilt, magnetic buttons
+  function pointerFx() {
+    const spot = h('div', { id: 'spot' }); document.body.prepend(spot);
+    addEventListener('pointermove', e => {
+      document.documentElement.style.setProperty('--mx', e.clientX + 'px'); document.documentElement.style.setProperty('--my', e.clientY + 'px');
+      const t = e.target.closest?.('.tilt');
+      if (t) { const r = t.getBoundingClientRect(); t.style.setProperty('--ry', ((e.clientX - r.left) / r.width - .5) * 10 + 'deg'); t.style.setProperty('--rx', -((e.clientY - r.top) / r.height - .5) * 10 + 'deg'); }
+      const m = e.target.closest?.('.btn');
+      if (m) { const r = m.getBoundingClientRect(); m.style.translate = `${((e.clientX - r.left) / r.width - .5) * 6}px ${((e.clientY - r.top) / r.height - .5) * 4}px`; }
+    }, { passive: true });
+    document.addEventListener('pointerout', e => {
+      const t = e.target.closest?.('.tilt'); if (t && !t.contains(e.relatedTarget)) { t.style.setProperty('--rx', '0deg'); t.style.setProperty('--ry', '0deg'); }
+      const m = e.target.closest?.('.btn'); if (m && !m.contains(e.relatedTarget)) m.style.translate = '';
+    });
+    addEventListener('pointerdown', e => {
+      if (store.get('fx', true) === false) return;
+      const r = h('div', { class: 'ripple', style: `left:${e.clientX}px;top:${e.clientY}px;border-color:${ACCENTS[Math.floor(Math.random() * 5)]}` });
+      document.body.append(r); setTimeout(() => r.remove(), 400);
+    });
+  }
+  // ---------------- focus: open any panel big over a blurred page (Esc or click outside closes)
+  function focus(panel) {
+    if ($('#focus')) return;
+    const ph = document.createComment('focus'), ov = h('div', { id: 'focus', role: 'dialog', 'aria-modal': 'true' });
+    panel.replaceWith(ph); ov.append(panel); document.body.append(ov); sfx.blip();
+    const x = h('button', { class: 'tog on close', 'aria-label': 'close' }, 'ESC X'); panel.append(x);
+    const close = () => { x.remove(); ph.replaceWith(panel); ov.remove(); removeEventListener('keydown', key); sfx.click(); };
+    const key = e => e.key === 'Escape' && close();
+    x.addEventListener('click', close); ov.addEventListener('click', e => e.target === ov && close()); addEventListener('keydown', key);
+  }
+  function zoomable(root = document) {
+    for (const f of root.querySelectorAll('.frame[data-zoom]')) {
+      if (f.querySelector(':scope > .expand')) continue;
+      const b = h('button', { class: 'expand', title: 'open big' }, '[+]');
+      b.addEventListener('click', e => { e.stopPropagation(); if (!f.closest('#focus')) focus(f); });
+      f.append(b);
+    }
+  }
+  // page switch origin: the wipe starts where you clicked
+  function wipeFrom(e, page) { if (e && page) { page.style.setProperty('--ox', e.clientX + 'px'); page.style.setProperty('--oy', e.clientY - page.getBoundingClientRect().top + 'px'); } }
+
   // ---------------- page chrome: fx overlays, toggles, sounds on every button
-  async function init({ title, logo, bootLines, onClose }) {
+  async function init({ title, logo, bootLines, onClose, theme }) {
     document.documentElement.dataset.fx = store.get('fx', true) ? 'on' : 'off';
+    if (theme) document.documentElement.dataset.theme = theme;
+    pal(); pointerFx();
+    document.querySelectorAll('h1, h2.fxt, .fxt').forEach(letters);
+    document.querySelectorAll('[data-scramble]').forEach(hoverScramble);
+    zoomable();
     document.body.append(h('div', { class: 'fx flick' }), h('div', { class: 'fx roll' }), h('div', { class: 'fx scan' }), h('div', { class: 'fx mask' }), h('div', { class: 'fx vig' }),
                          sparkCv = h('canvas', { id: 'sparks' }), h('div', { id: 'toasts', 'aria-live': 'polite' }));
     const fit = () => { sparkCv.width = innerWidth; sparkCv.height = innerHeight; }; fit(); addEventListener('resize', fit);
@@ -150,5 +220,5 @@ const CRT = (() => {
   const listen = (ev, fn) => tauri ? tauri.event.listen(ev, e => fn(e.payload)) : Promise.resolve(() => {});
   async function powerOff() { sfx.off(); $('#screen')?.classList.add('off'); await sleep(450); }
 
-  return { store, $, h, sleep, sfx, sprite, art, burst, type, scramble, toast, boot, init, invoke, listen, powerOff, GREENS, tauri };
+  return { store, $, h, sleep, sfx, sprite, art, burst, type, scramble, toast, boot, init, invoke, listen, powerOff, GREENS, ACCENTS, pal, letters, hoverScramble, focus, zoomable, wipeFrom, tauri };
 })();

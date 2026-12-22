@@ -1,57 +1,89 @@
 {
-  "_": "Pixel art for every SNAPE app, the site and the icons. Each sprite: palette (char -> colour, '.' transparent) and rows. apps/shared/art.py renders the PNG icons; apps/shared/pixel.js draws them in the UI.",
-  "snape": {
-    "palette": {"K": "#14121c", "H": "#5b6f94", "h": "#3f4f70", "B": "#1d1a29", "b": "#2c2840", "S": "#f2d7a8", "s": "#d8b685", "E": "#14121c", "W": "#ffffff", "M": "#b2876a"},
-    "rows": [
-      "......KKKKKKKKKK......",
-      "....KKHHHHHHHHHHKK....",
-      "...KHHHHHHHHHHHHHHK...",
-      "..KHHHHHHHHHHHHHHHHK..",
-      ".KHHHHHHBBBBBBHHHHHHK.",
-      ".KHHHHHBBBBbBBBBHHHHK.",
-      "KHHHHHBBBBBbBBBBBHHHHK",
-      "KHHHHBBBBSSSSBBBBBHHHK",
-      "KHHHHBBBSSSSSSSSBBHHHK",
-      "KHHHBBBSSSSSSSSSSBBHHK",
-      "KHHHBBSSEESSSSEESSBHHK",
-      "KHHHBBSSEESSSSEESSBHHK",
-      "KhHHBBSSEESSSSEESSBHhK",
-      "KhHHBBsSSSSSSSSSSsBHhK",
-      "KhhHBBBsSSSMMSSSsBBHhK",
-      ".KhhHBBBssSSSSssBBBhK.",
-      ".KhhhHBBBBBBBBBBBBhhK.",
-      "..KhhhhhhhhhhhhhhhhK..",
-      "...KKhhhhhhhhhhhhKK...",
-      ".....KKKKKKKKKKKK....."
-    ]
+ "_": "Pixel art for every SNAPE app, the site and the icons. Each sprite: palette (char -> colour, '.' transparent) and rows. apps/shared/art.py renders the PNG icons; apps/shared/pixel.js draws them in the UI.",
+ "snape": {
+  "palette": {
+   "K": "#141320",
+   "H": "#5d7299",
+   "h": "#45577a",
+   "B": "#1c1a28",
+   "S": "#f3dcae",
+   "W": "#ffffff",
+   "p": "#f2a7a0"
   },
-  "potionmaster": {
-    "palette": {"K": "#0e120d", "T": "#24402c", "t": "#3d6b48", "Y": "#d9b23a", "S": "#f0c999", "s": "#d4a877", "E": "#0e120d", "W": "#ecebe2", "w": "#b8b6a8", "R": "#6e4224", "r": "#4c2c17", "G": "#bff3ff", "g": "#7fc6d6", "L": "#3dff72", "l": "#1fae47", "C": "#93602e", "P": "#d4ffe0"},
-    "rows": [
-      "...........KK...........",
-      "..........KtTK..........",
-      ".........KtTTK..........",
-      "........KtTTTTK.........",
-      ".......KtTTTTTTK........",
-      "......KtTTTTTTTTK.......",
-      "....KKYYYYYYYYYYYYKK....",
-      "...KTTTTTTTTTTTTTTTTK...",
-      "....KKSSSSSSSSSSSSKK....",
-      ".....KSSEESSSSEESSK.....",
-      ".....KSSSSSSSSSSSSK.....",
-      ".....KWWsSSSSSSsWWK..P..",
-      ".....KWWWWSSSSWWWWK.P.P.",
-      "......KWWWWWWWWWWK...P..",
-      "...KKRKwWWWWWWWWwKRK.KK.",
-      "..KRRRRKwWWWWWWwKRRRKCCK",
-      "..KRRRRRKwwwwwwKRRRRKCCK",
-      ".KRRRRRRRKKKKKKRRRRKGGGGK",
-      ".KRRrRRRRRRRRRRRRSSKGLLGK",
-      ".KRRrRRRRRRRRRRRSSKGLLLLGK",
-      ".KRRrRRRRRRRRRRRSSKGlLLLGK",
-      ".KRRrrRRRRRRRRRRRRKGllllGK",
-      "..KrrrrrrrrrrrrrrrrKGllGK.",
-      "...KKKKKKKKKKKKKKKKKKKKK.."
-    ]
-  }
+  "rows": [
+   ".....KKKKKKKK.....",
+   "...KKHHHHHHHHKK...",
+   "..KHHHHHHHHHHHHK..",
+   ".KHHHHHBBBBHHHHHK.",
+   ".KHHHHBBBBBBHHHHK.",
+   "KHHHHBBBSSBBBHHHHK",
+   "KHHHBBBSSSSBBBHHHK",
+   "KHHHBBSSSSSSBBHHHK",
+   "KHHHBSSSSSSSSBHHHK",
+   "KHHHBSBSSSSBSBHHHK",
+   "KHHHBSBSSSSBSBHHHK",
+   "KhHHBpSSSSSSpBHHhK",
+   "KhHHBBSSSSSSBBHHhK",
+   ".KhHBBBSSSSBBBHhK.",
+   ".KhhHBBBWWBBBHhhK.",
+   "..KhhhhhhhhhhhhK..",
+   "...KKKKKKKKKKKK..."
+  ]
+ },
+ "potionmaster": {
+  "palette": {
+   "K": "#120d08",
+   "C": "#a8743f",
+   "c": "#7a512a",
+   "G": "#e9fbff",
+   "g": "#a9cfd8",
+   "L": "#ff8a2a",
+   "l": "#ffd08a",
+   "D": "#d85f12",
+   "P": "#ffe3b8"
+  },
+  "rows": [
+   ".........P.....",
+   "......P....P...",
+   ".....KKKKK.....",
+   ".....KCCcK.....",
+   ".....KKKKK.....",
+   "......KGK......",
+   "......KGK......",
+   ".....KGGgK.....",
+   "....KGGGGgK....",
+   "...KGLLLLLgK...",
+   "..KGLLlLLLLgK..",
+   ".KGLLLLLLlLLgK.",
+   ".KGLlLLLLLLLgK.",
+   ".KGLLLLLLLLDgK.",
+   ".KgLLLLLLLDDgK.",
+   "..KgDLLLLDDgK..",
+   "...KggggggggK..",
+   "....KKKKKKKK..."
+  ]
+ },
+ "spinner": {
+  "palette": {
+   "K": "#06141a",
+   "C": "#3fe0ff",
+   "c": "#1d9fc0",
+   "W": "#ffffff",
+   "w": "#bff6ff"
+  },
+  "rows": [
+   "..KKKKKKKKKKKK..",
+   ".KCwwCCCCCCCCCK.",
+   "KCwCCCCCCCCCCCCK",
+   "KCCCCCCCCCCCCCCK",
+   "KCCWWCCWWCCWWCCK",
+   "KCCWWCCWWCCWWCCK",
+   "KCCCCCCCCCCCCCCK",
+   "KCCCCCCCCCCCCCcK",
+   ".KcCCCCCCCCCCcK.",
+   "..KKKKcCcKKKKK..",
+   "......KcK.......",
+   ".......KK......."
+  ]
+ }
 }
