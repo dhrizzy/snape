@@ -19,7 +19,7 @@ from pathlib import Path
 APPS = Path(__file__).resolve().parent
 ROOT = APPS.parent
 ICON = {'potionmaster': 'potionmaster', 'spinner': 'snape', 'launcher': 'snape'}
-PKGS = {'potionmaster': ['numpy'], 'spinner': ['numpy', 'tokenizers']}
+PKGS = {'potionmaster': ['numpy<3'], 'spinner': ['numpy<3', 'tokenizers>=0.20,<1']}   # tokenizers 1.0 dropped Tokenizer.encode
 SOURCES = ['compiler/potionmaster', 'compiler/hfio.py', 'compiler/pm_cli.py', 'spinner/spinner.py', 'spinner/sp_cli.py']
 PY = '3.12'
 
@@ -91,6 +91,11 @@ def prepare(app, with_python=True):
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns('__pycache__', 'tests')) if src.is_dir() else shutil.copy2(src, dst)
     r = subprocess.run([str(exe), '-I', '-c', 'import numpy, sys; print(sys.prefix, numpy.__version__)'], capture_output=True, text=True, check=True)
     print(app, 'python ok:', r.stdout.strip())
+    if 'tokenizers' in ' '.join(PKGS[app]):   # the API Spinner uses, on a tiny in-memory tokenizer
+        chk = ('from tokenizers import Tokenizer, models, pre_tokenizers;'
+               't = Tokenizer(models.WordLevel({"a": 0, "b": 1}, unk_token="a")); t.pre_tokenizer = pre_tokenizers.Whitespace();'
+               'assert t.encode("b a").ids == [1, 0] and t.decode([1]) == "b" and t.token_to_id("b") == 1; print("tokenizers ok")')
+        subprocess.run([str(exe), '-I', '-c', chk], check=True)
 
 
 if __name__ == '__main__':
