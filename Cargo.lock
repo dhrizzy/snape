@@ -2807,7 +2807,7 @@ dependencies = [
 
 [[package]]
 name = "potionmaster"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "potion",
  "serde_json",
@@ -3455,7 +3455,7 @@ dependencies = [
 
 [[package]]
 name = "snape-launcher"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde_json",
  "snapecore",
@@ -3523,7 +3523,7 @@ dependencies = [
 
 [[package]]
 name = "spinner"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde_json",
  "snapecore",
