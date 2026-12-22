@@ -1,5 +1,5 @@
 //! snape-ref: run SNAPE images and single instructions on the Rust reference machine, for cross-checks with
-//! the Python oracle (tools/xcheck.py).
+//! the Python oracle (crates/snape-core/xcheck.py).
 //!
 //!   snape-ref run  IMAGE TOKEN,TOKEN,... OUT.bin   per position: the token fed, then sp[0..sp_top] as f32 LE
 //!   snape-ref ops  CASES.bin OUT.bin               each case: sp_in (4096 f32) + one 16-byte instruction -> sp_out

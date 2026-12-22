@@ -1,6 +1,6 @@
 //! SNAPE MPU in Rust: the ISA, number formats, Snape's FP32 math and the bit-exact reference machine.
 //! The Python package (compiler/potionmaster) stays the executable specification and the test oracle: this crate
-//! must match it bit for bit (crates/snape-core/tests and tools/xcheck.py).
+//! must match it bit for bit (crates/snape-core/xcheck.py).
 pub mod formats;
 pub mod isa;
 pub mod machine;
