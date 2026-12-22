@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/snape-core", "apps/snapecore", "apps/potionmaster/src-tauri", "apps/spinner/src-tauri", "apps/launcher/src-tauri"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+[profile.release.package.snape-core]
+opt-level = 3   # the reference machine and fast mode are the hot path; the UIs stay small
