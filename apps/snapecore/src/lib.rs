@@ -13,11 +13,11 @@ fn bundled_python(dir: &Path) -> PathBuf {
     if cfg!(windows) { dir.join("python.exe") } else { dir.join("bin").join("python3") }
 }
 
-/// Bundled layout: <resources>/py (python-build-standalone with numpy, tokenizers) and <resources>/snape.
+/// Bundled layout: <resources>/py (python-build-standalone with numpy, tokenizers) and <resources>/engine (SNAPE sources).
 /// Developer fallback: $SNAPE_ROOT (or a parent of the working dir holding compiler/pm_cli.py) and $SNAPE_PYTHON.
 pub fn locate(resources: Option<PathBuf>) -> Result<Py, String> {
     if let Some(r) = resources {
-        let (exe, root) = (bundled_python(&r.join("py")), r.join("snape"));
+        let (exe, root) = (bundled_python(&r.join("py")), r.join("engine"));
         if exe.is_file() && root.join("compiler").is_dir() {
             return Ok(Py { exe, root });
         }

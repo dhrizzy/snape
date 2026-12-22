@@ -51,7 +51,7 @@
     ],
     "resources": {
       "res/py/": "py/",
-      "res/snape/": "snape/"
+      "res/snape/": "engine/"
     },
     "category": "DeveloperTool",
     "shortDescription": "Chat with models on the SNAPE NPU",

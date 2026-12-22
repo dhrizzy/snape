@@ -42,7 +42,7 @@
     ],
     "resources": {
       "res/py/": "py/",
-      "res/snape/": "snape/"
+      "res/snape/": "engine/"
     },
     "category": "DeveloperTool",
     "shortDescription": "Compile models for the SNAPE NPU",
