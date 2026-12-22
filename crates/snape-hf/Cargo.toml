@@ -1,0 +1,14 @@
+[package]
+name = "snape-hf"
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+description = "HuggingFace model access for SNAPE without Python: config, safetensors (range requests, mmap), tokenizers"
+
+[dependencies]
+serde_json = "1"
+ureq = "2"
+memmap2 = "0.9"
+half = "2"
+dirs = "5"
+tokenizers = { version = "0.21", default-features = false, features = ["fancy-regex"] }

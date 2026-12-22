@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/snape-core", "apps/snapecore", "apps/potionmaster/src-tauri", "apps/spinner/src-tauri", "apps/launcher/src-tauri"]
+members = ["crates/snape-core", "crates/snape-hf", "apps/snapecore", "apps/potionmaster/src-tauri", "apps/spinner/src-tauri", "apps/launcher/src-tauri"]
 
 [profile.release]
 opt-level = "s"
