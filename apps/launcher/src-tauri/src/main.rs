@@ -10,7 +10,7 @@ use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
 const REPO: &str = "dhrizzy/snape";
-const APPS: [(&str, &str); 2] = [("Potionmaster", "Potionmaster"), ("Spinner", "Spinner")]; // product, binary (tauri mainBinaryName)
+const APPS: [(&str, &str); 2] = [("Potionmaster", "potionmaster"), ("Spinner", "spinner")]; // product, binary (crate name; only the launcher is renamed)
 
 fn state_file() -> PathBuf { data_dir().join("launcher.json") }
 fn state() -> Value { std::fs::read_to_string(state_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({})) }
