@@ -146,7 +146,8 @@ def weights(repo, progress=None):
 
 def tokenizer(repo):
     from tokenizers import Tokenizer
-    return Tokenizer.from_file(str(fetch(repo, 'tokenizer.json')))
+    t = Tokenizer.from_file(str(fetch(repo, 'tokenizer.json')))
+    return t if hasattr(t, 'encode') else t.compile()   # tokenizers >= 1.0 encodes through a CompiledTokenizer
 
 
 if __name__ == '__main__':   # self-check of the BF16 widening and header parsing on a synthetic file
