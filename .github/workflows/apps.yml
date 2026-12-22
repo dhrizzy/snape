@@ -47,7 +47,7 @@ jobs:
         run: python apps/build.py
       - name: engine and app tests
         run: cargo test --release -p snape-core -p snape-hf -p snapecore -p snape-launcher
-      - name: build installers (collected after each app: the next build clears the bundle folder)
+      - name: build installers, collected after each app since the next build clears the bundle folder
         shell: bash
         run: |
           mkdir -p dist
