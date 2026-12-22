@@ -109,7 +109,7 @@ mod tests {
     use super::*;
     #[test]
     fn url_round_trip() {
-        let p = r"[local path] b\SNAPE\images\Qwen_Qwen3-0.6B_w8_ctx2048.snp.npz";
+        let p = r"D:\data dir\SNAPE\images\Qwen_Qwen3-0.6B_w8_ctx2048.snp.npz";
         assert_eq!(urldecode(&urlencode(p)), p);
         assert_eq!(urldecode("a%2"), "a%2");
     }
