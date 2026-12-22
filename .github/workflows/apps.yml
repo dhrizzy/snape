@@ -47,15 +47,15 @@ jobs:
         run: python apps/build.py
       - name: engine and app tests
         run: cargo test --release -p snape-core -p snape-hf -p snapecore -p snape-launcher
-      - name: build installers
-        shell: bash
-        run: |
-          for a in launcher potionmaster spinner; do (cd apps/$a && npx --yes @tauri-apps/cli@2 build) || exit 1; done
-      - name: collect
+      - name: build installers (collected after each app: the next build clears the bundle folder)
         shell: bash
         run: |
           mkdir -p dist
-          find target/release/bundle -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) -exec cp {} dist/ \;
+          for a in launcher potionmaster spinner; do
+            (cd apps/$a && npx --yes @tauri-apps/cli@2 build) || exit 1
+            find target/release/bundle -maxdepth 2 -type f \( -name '*-setup.exe' -o -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' \) \
+              ! -name 'linuxdeploy*' -exec cp {} dist/ \;
+          done
           ls -la dist
       - uses: actions/upload-artifact@v4
         with:
