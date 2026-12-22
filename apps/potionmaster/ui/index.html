@@ -82,7 +82,7 @@
     <section id="cauldron-page" class="page" data-page="cauldron">
       <div class="stage col">
         <div class="frame hero"><span class="label">cauldron</span>
-          <canvas id="cauldron2" class="px" width="96" height="72" aria-hidden="true"></canvas>
+          <canvas id="cauldron2" class="px" width="32" height="30" aria-hidden="true"></canvas>
           <div class="hero-text col">
             <h2 id="c-title">Nothing brewing</h2>
             <div class="dim" id="c-sub">Plan a model in the Lab, then press Compile. Weights download once from HuggingFace and stay cached.</div>
@@ -97,7 +97,8 @@
     <!-- SHELF: compiled images -->
     <section id="shelf" class="page">
       <div class="frame"><span class="label">shelf &middot; compiled images</span>
-        <div class="row"><div class="dim grow" id="shelf-dir">-</div><button class="btn" id="shelf-open">Open folder</button><button class="btn" id="shelf-refresh">Refresh</button></div>
+        <div class="row"><div class="dim grow">Images in these folders. Potionmaster saves new ones to the first.</div><button class="btn" id="shelf-add">+ Add folder</button><button class="btn" id="shelf-refresh">Refresh</button></div>
+        <div id="shelf-dirs" class="col" style="margin-top:8px"></div>
         <div id="shelf-list" class="col" style="margin-top:12px"></div>
       </div>
     </section>

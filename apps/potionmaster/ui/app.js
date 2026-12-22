@@ -14,8 +14,8 @@ function cauldron(cv) {
     t++; c.clearRect(0, 0, W, H);
     const G = CRT.GREENS, A = CRT.ACCENTS, ox = 4, oy = 11;
     if (spr) spr.rows.forEach((r, y) => [...r].forEach((ch, x) => ch !== '.' && px(ox + x, oy + y, ch === 'L' && heat > .1 && (x + t / 3 | 0) % 7 === 0 ? spr.palette.l : spr.palette[ch])));
-    if (heat > .05) {
-      for (let x = 9; x < 23; x++) if (Math.random() < heat * .8) { const hh = 1 + (Math.random() * 3 * heat | 0); for (let y = 0; y < hh; y++) px(x, H - 1 - y, y === hh - 1 ? A[2] : A[4]); }
+    if (heat > .05) {   // flames lick the pot's base (rows 27-29, right under the legs)
+      for (let x = 10; x < 22; x++) if (Math.random() < heat * .8) { const hh = 1 + (Math.random() * 3 * heat | 0); for (let y = 0; y < hh; y++) px(x, H - 1 - y, y === hh - 1 ? A[2] : A[4]); }
       if (Math.random() < heat * .5) bubbles.push({ x: ox + 4 + (Math.random() * 16 | 0), y: oy + 2, c: Math.random() < .5 ? A[(Math.random() * 5) | 0] : spr?.palette.l || G[4] });
       if (Math.random() < heat * .15) steam.push({ x: ox + 6 + (Math.random() * 12 | 0), y: oy - 1, life: 24 });
     }
@@ -154,23 +154,35 @@ $('#c-go').addEventListener('click', async () => {
 });
 
 // ---------------- shelf
+const extraDirs = store.get('shelfDirs', []);
+function drawDirs() {
+  $('#shelf-dirs').replaceChildren(...[paths.images, ...extraDirs].map((d, i) => h('div', { class: 'dir-row' }, h('span', { title: d }, (i ? '+ ' : '* ') + d),
+    h('button', { class: 'btn', onclick: () => invoke('open_path', { path: d }).catch(e => toast(String(e), true)) }, 'Open'),
+    i ? h('button', { class: 'btn', onclick: () => { extraDirs.splice(i - 1, 1); store.set('shelfDirs', extraDirs); shelf(); } }, 'Remove') : h('span'))));
+}
+$('#shelf-add').addEventListener('click', async () => {
+  try { const p = await invoke('pick_folder'); if (p && p !== paths.images && !extraDirs.includes(p)) { extraDirs.push(p); store.set('shelfDirs', extraDirs); shelf(); } } catch (e) { toast(String(e), true); }
+});
 async function shelf() {
+  drawDirs();
   const list = $('#shelf-list'); list.replaceChildren(h('div', { class: 'faint cursor' }, 'reading the shelf'));
   try {
-    const imgs = await invoke('pm', { args: ['images'] });
+    const imgs = [];
+    for (const d of [paths.images, ...extraDirs]) {
+      try { imgs.push(...(await invoke('pm', { args: ['images', d] }))); } catch (e) { toast(`${d}: ${e}`, true); }
+    }
     list.replaceChildren();
-    if (!imgs.length) list.append(h('div', { class: 'faint' }, 'no images yet: compile one in the Cauldron'));
+    if (!imgs.length) list.append(h('div', { class: 'faint' }, 'no images yet: compile one in the Cauldron, or add a folder that has some'));
     for (const [i, m] of imgs.entries()) {
       const row = h('div', { class: 'img-row', style: `animation:pagein 240ms steps(4) ${i * 50}ms both` },
         h('span', { class: 'hot' }, '[#]'), h('div', {}, h('div', {}, m.file), h('div', { class: 'faint' }, typeof m.when === 'number' ? new Date(m.when * 1000).toLocaleString() : m.when)), h('span', { class: 'dim' }, `${m.mb} MB`),
-        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => invoke('open_spinner', { image: `${paths.images}/${m.file}` }).catch(e => toast(String(e), true)) }, 'Spin'),
-          h('button', { class: 'btn', onclick: async () => { if (!confirm(`Delete ${m.file}?`)) return; await invoke('delete_image', { file: m.file }).catch(e => toast(String(e), true)); shelf(); } }, 'Del')));
+        h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => invoke('open_spinner', { image: m.path }).catch(e => toast(String(e), true)) }, 'Spin'),
+          h('button', { class: 'btn', onclick: async () => { if (!confirm(`Delete ${m.file}?`)) return; await invoke('delete_image', { path: m.path }).catch(e => toast(String(e), true)); shelf(); } }, 'Del')));
       list.append(row);
     }
   } catch (e) { list.replaceChildren(h('div', { class: 'bad' }, String(e))); }
 }
 $('#shelf-refresh').addEventListener('click', shelf);
-$('#shelf-open').addEventListener('click', () => invoke('open_path', { path: paths.images }).catch(e => toast(String(e), true)));
 
 // ---------------- any model: HuggingFace browser, pasted links, local folders
 const SUPPORTED = ['llama', 'qwen3', 'qwen3_moe', 'gemma3', 'gemma3_text', 'granite', 'granitemoe', 'granitemoehybrid'];
@@ -214,7 +226,7 @@ async function fpgas() {
   await CRT.init({ title: 'POTIONMASTER', logo: 'potionmaster', theme: 'amber', bootLines: [
     'SNAPE ALCHEMY BIOS v1.0   (c) the SNAPE project', '', 'CPU ........ host OK', 'MEMORY ..... 640K should be enough  OK',
     'COMPILER ... potion (Rust), no Python needed  OK', 'CAULDRON ... lit', 'LOADING SPELLBOOK: llama qwen3 gemma3 granite-moe granite-4-h', ''] });
-  try { paths = await invoke('paths'); $('#shelf-dir').textContent = paths.images; } catch (e) { $('#shelf-dir').textContent = String(e); }
+  try { paths = await invoke('paths'); } catch (e) { toast(String(e), true); }
   fpgas(); browse();
   model.focus();
 })();

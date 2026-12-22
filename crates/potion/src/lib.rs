@@ -83,8 +83,10 @@ pub fn compile(model: &str, ctx: usize, fmt: &str, progress: &mut dyn FnMut(Valu
     Ok(json!({"file": out.file_name().unwrap().to_string_lossy(), "mb": r1(mb, 1), "instr": img.meta["n_instr"], "secs": r1(t0.elapsed().as_secs_f64(), 1)}))
 }
 
-pub fn images() -> Value {
-    let mut v: Vec<(std::time::SystemTime, Value)> = std::fs::read_dir(images_dir()).into_iter().flatten().flatten()
+/// Compiled images in `dir` (default: the images folder), newest first.
+pub fn images(dir: Option<&str>) -> Value {
+    let dir = dir.map(PathBuf::from).unwrap_or_else(images_dir);
+    let mut v: Vec<(std::time::SystemTime, Value)> = std::fs::read_dir(dir).into_iter().flatten().flatten()
         .filter(|e| e.file_name().to_string_lossy().ends_with(".snp.npz"))
         .filter_map(|e| { let m = e.metadata().ok()?; let t = m.modified().ok()?;
             let when = t.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
@@ -103,11 +105,11 @@ pub fn run(a: &[String], progress: &mut dyn FnMut(Value)) -> Result<Value, Strin
     let fmt = flag("--fmt").unwrap_or("w4".into());
     let ctx: usize = flag("--ctx").and_then(|s| s.parse().ok()).unwrap_or(2048);
     match a.first().map(String::as_str) {
-        Some("images") => Ok(images()),
+        Some("images") => Ok(images(a.get(1).map(String::as_str))),
         Some("fpgas") => Ok(fpgas_json()),
         Some(c @ ("plan" | "compile")) if !model.is_empty() && (1..=1 << 20).contains(&ctx) => {
             if c == "plan" { plan(&model, ctx, &fmt, a.iter().any(|x| x == "--kv8"), &flag("--fpga").unwrap_or("zynqmp".into())) } else { compile(&model, ctx, &fmt, progress) }
         }
-        _ => Err("usage: potion plan|compile MODEL [--fmt w4|w8|w16] [--ctx N] [--kv8] [--fpga KEY|all] | potion images | potion fpgas".into()),
+        _ => Err("usage: potion plan|compile MODEL [--fmt w4|w8|w16] [--ctx N] [--kv8] [--fpga KEY|all] | potion images [DIR] | potion fpgas".into()),
     }
 }

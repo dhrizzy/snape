@@ -7,7 +7,7 @@
    "B": "#1c1a28",
    "S": "#f3dcae",
    "E": "#1c1a28",
-   "M": "#f3dcae"
+   "M": "#f3dcae", "m": "#f3dcae"
   },
   "rows": [
    "...KKKKKK...",
@@ -17,7 +17,7 @@
    "KHBBSSSSBBHK",
    "KHBSESSESBHK",
    "KHBSSSSSSBHK",
-   "KHBBSMMSBBHK",
+   "KHBBmMMmBBHK",
    ".KHBBBBBBHK.",
    "..KKHHHHKK..",
    "....KKKK...."

@@ -1,7 +1,7 @@
 // Spinner UI: chat with a compiled SNAPE image. Backend: the spin crate (Rust engine) on a worker thread in src-tauri.
 const { $, h, sfx, toast, invoke, listen, burst, store, sleep } = CRT;
-const opt = { n: '64' };
-let image = null, loaded = false, busy = false, live = null, times = [], mood = 'idle';
+const opt = { n: '128' };
+let image = null, loaded = false, busy = false, live = null, times = [], mood = 'idle', mouth = 0, said = '';
 
 // ---------------- animated Snape head: blink, look around while thinking, mouth moves while talking
 const avatar = { cv: null, rows: null, pal: null, scale: 13 };
@@ -11,7 +11,7 @@ async function initAvatar() {
   avatar.cv = h('canvas', { class: 'px', width: s.rows[0].length * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
   $('#avatar').append(avatar.cv);
   let t = 0;
-  setInterval(() => { t++; drawAvatar(t); }, 120);
+  setInterval(() => { t++; drawAvatar(t); }, 90);
 }
 function drawAvatar(t) {
   const { cv, pal, scale } = avatar, c = cv.getContext('2d');
@@ -21,12 +21,13 @@ function drawAvatar(t) {
   rows = rows.map(r => {
     let o = blink ? r.replace(/E/g, 'S') : r;
     if (dx && !blink) { const a = [...o.replace(/E/g, 'S')]; [...r].forEach((ch, x) => { if (ch === 'E' && a[x + dx] === 'S') a[x + dx] = 'E'; }); o = a.join(''); }
-    return mood === 'talk' && t % 2 ? o.replace(/M/g, 'B') : o;
+    // each streamed token opens the mouth for a moment: 1 = small, 2 = wide
+    return mood !== 'talk' || !mouth ? o : mouth === 1 ? o.replace(/M/g, 'B') : o.replace(/[Mm]/g, 'B');
   });
   c.clearRect(0, 0, cv.width, cv.height);
   rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { c.fillStyle = pal[ch] || '#000'; c.fillRect(x * scale, y * scale, scale, scale); } }));
 }
-const setMood = (m, label) => { mood = m; $('#mood').textContent = label; };
+const setMood = (m, label) => { mood = m; $('#mood').textContent = label; $('#said').classList.toggle('on', m === 'talk'); if (m !== 'talk') said = ''; };
 
 // ---------------- chips
 document.querySelectorAll('[data-group]').forEach(g => {
@@ -76,7 +77,9 @@ listen('sp', ev => {
     $('#status').textContent = 'ready'; $('#prompt').focus();
   }
   else if (ev.tok !== undefined) {
-    setMood('talk', 'talking');
+    if (mood !== 'talk') setMood('talk', 'talking');
+    mouth = ev.tok.trim() ? (mouth + 1) % 3 : 0;   // closed -> small -> wide, one step per token
+    said = (said + ev.tok).replace(/\s+/g, ' ').slice(-48); $('#said').textContent = said;   // speech bubble: the words as he says them
     if (!live) live = line('bot live', '');
     live.append(h('span', { class: 'fresh', style: `--fc:${CRT.ACCENTS[ev.id % 5]}` }, ev.tok)); logEl().scrollTop = logEl().scrollHeight;   // each token lands hot, then cools
     const t = h('div', {}, h('b', {}, JSON.stringify(ev.tok).slice(1, -1) || ' '), h('span', { class: 'faint' }, `#${ev.id}`));

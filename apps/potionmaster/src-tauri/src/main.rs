@@ -32,9 +32,12 @@ fn open_spinner(app: tauri::AppHandle, image: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn delete_image(file: String) -> Result<(), String> {
-    if !safe_image_name(&file) { return Err("not an image file name".into()); }
-    std::fs::remove_file(images_dir().join(file)).map_err(|e| e.to_string())
+fn delete_image(path: String) -> Result<(), String> {
+    // shelf folders can be anywhere, so only ever delete a compiled image file by name
+    let p = std::path::Path::new(&path);
+    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if !safe_image_name(name) || !p.is_file() { return Err("not an image file".into()); }
+    std::fs::remove_file(p).map_err(|e| e.to_string())
 }
 
 /// A local checkpoint folder (config.json + *.safetensors + tokenizer.json).

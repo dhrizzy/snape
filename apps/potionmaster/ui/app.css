@@ -10,6 +10,12 @@ main { flex: 1; min-height: 0; position: relative; }
 @keyframes pagein { from { opacity: 0; transform: translateY(8px); filter: brightness(2); } to { opacity: 1; transform: none; filter: none; } }
 .side { width: 360px; flex: none; overflow: auto; padding-right: 4px; }
 .stage { flex: 1; min-width: 0; }
+/* Lab and Cauldron: each column scrolls on its own, so the settings stay put while you browse models */
+#lab.on, #cauldron-page.on { overflow: hidden; }
+#lab.on > .side, #lab.on > .stage, #cauldron-page.on > .stage { overflow: auto; max-height: 100%; padding-top: 10px; padding-bottom: 12px; }
+#lab.on, #cauldron-page.on { padding-top: 12px; }
+.dir-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; color: var(--g2); }
+.dir-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hero { display: flex; gap: 22px; align-items: center; }
 .hero canvas { width: 192px; height: 180px; flex: none; }
 .hero-text { flex: 1; min-width: 0; gap: 12px; }
@@ -36,7 +42,7 @@ main { flex: 1; min-height: 0; position: relative; }
 .cmp-bar .fill { height: 14px; background: repeating-linear-gradient(90deg, var(--g) 0 6px, transparent 6px 8px); width: 0; transition: width 700ms steps(14); }
 .img-row { display: grid; grid-template-columns: 36px 1fr 110px auto; gap: 12px; align-items: center; border: 1px solid var(--g4); padding: 8px 10px; }
 .img-row:hover { border-color: var(--g3); background: rgba(var(--rgb),.03); }
-@media (max-width: 900px) { .page.on { flex-direction: column; } .side { width: auto; } .hwrow { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .page.on { flex-direction: column; overflow: auto; } #lab.on > .side, #lab.on > .stage { max-height: none; overflow: visible; } .side { width: auto; } .hwrow { grid-template-columns: 1fr; } }
 .cmp-bar .fill.pink { background: repeating-linear-gradient(90deg, var(--pink) 0 6px, transparent 6px 8px); }
 .cmp-bar .fill.sky { background: repeating-linear-gradient(90deg, var(--sky) 0 6px, transparent 6px 8px); }
 .hwrow:nth-of-type(3) .blocks i.lit { background: var(--pink); box-shadow: 0 0 6px rgba(255,95,210,.6); }

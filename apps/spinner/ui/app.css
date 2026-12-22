@@ -41,3 +41,6 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 .xr { display: grid; grid-template-columns: 110px 1fr 70px; gap: 6px; align-items: center; }
 .xr i { height: 10px; display: block; transition: width 500ms cubic-bezier(.2,1.2,.4,1); }
 .xr b { font-weight: 400; color: var(--hi); text-align: right; }
+#said { display: none; position: relative; max-width: 100%; padding: 6px 8px; border: 2px solid var(--g3); background: var(--bg2); color: var(--hi); font-size: 15px; line-height: 1.2; overflow-wrap: anywhere; }
+#said.on { display: block; }
+#said::before { content: ''; position: absolute; top: -8px; left: calc(50% - 6px); border: 6px solid transparent; border-top: 0; border-bottom: 8px solid var(--g3); }

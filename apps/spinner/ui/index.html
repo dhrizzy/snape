@@ -19,7 +19,7 @@
   </header>
   <main>
     <aside class="side col">
-      <div class="frame avatar-box"><span class="label">snape</span><div id="avatar"></div><div id="mood" class="dim t">zzz</div></div>
+      <div class="frame avatar-box"><span class="label">snape</span><div id="avatar"></div><div id="said" aria-live="polite"></div><div id="mood" class="dim t">zzz</div></div>
       <div class="frame"><span class="label">image</span>
         <div id="images" class="col imgs"></div>
         <div class="row" style="margin-top:8px"><button class="btn" id="refresh">Refresh</button><button class="btn" id="browse">Browse...</button></div>
@@ -34,7 +34,7 @@
       <div class="frame log-frame" data-zoom><span class="label">session</span><div id="log" class="log" aria-live="polite"></div></div>
       <div class="frame input-frame"><span class="label">prompt</span>
         <textarea id="prompt" rows="2" placeholder="say something to the model (Enter sends, Shift+Enter new line)" disabled></textarea>
-        <div class="row"><span class="dim">reply</span><div class="row" data-group="n"><button class="chip" data-v="32">32</button><button class="chip on" data-v="64">64</button><button class="chip" data-v="128">128</button></div>
+        <div class="row"><span class="dim">reply</span><div class="row" data-group="n"><button class="chip" data-v="64">64</button><button class="chip" data-v="128">128</button><button class="chip" data-v="256">256</button></div>
           <span class="grow"></span><span id="ctx" class="faint">ctx -</span><button class="btn main" id="send" disabled>Send &#9166;</button></div>
       </div>
     </section>
