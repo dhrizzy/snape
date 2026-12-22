@@ -57,7 +57,7 @@
       <a class="frame appcard amber tilt reveal" data-go href="potionmaster.html"><span class="label">compiler</span><canvas data-art="potionmaster" data-scale="6"></canvas><h2>Potionmaster</h2>
         <div class="dim">Pick a model, see its speed on the FPGA and the chip, compare, compile.</div><span class="go">open page &gt;&gt;</span></a>
       <a class="frame appcard cyan tilt reveal" data-go href="spinner.html"><span class="label">chat</span><canvas data-art="spinner" data-scale="7"></canvas><h2>Spinner</h2>
-        <div class="dim">Chat with compiled models: bit-exact reference machine or fast mode.</div><span class="go">open page &gt;&gt;</span></a>
+        <div class="dim">Chat with compiled models on the bit-exact engine, with an X-ray of the MPU.</div><span class="go">open page &gt;&gt;</span></a>
     </div></section>
 
     <section id="term" class="reveal"><h2 class="sec fxt">Terminal</h2>
@@ -124,7 +124,7 @@
     hbp: ['HBPrince quantiser', 'GGML-style Q4_0 / Q8_0 blocks with FP16 scales, BF16 routers, W8 for SSM input projections, and an exact KV smoothing so the 8-bit KV cache stays accurate.'],
     pm: ['Potionmaster compiler', 'One decoder compiler for five model families. It lays weights out for the 4-lane stream engine and emits a small program (hundreds to a few thousand instructions per token).'],
     img: ['image.snp', 'Everything the chip needs: packed weights, the per-token program, constants and RoPE tables. Spinner loads it into DDR (or into the reference machine).'],
-    sp: ['Spinner runtime', 'Drives the core through AXI-Lite registers on an FPGA board, or runs the bit-exact reference machine on any PC. Fast mode swaps in float32 BLAS GEMVs for quick chats.'],
+    sp: ['Spinner runtime', 'Drives the core through AXI-Lite registers on an FPGA board, or runs the bit-exact reference machine on any PC. Written in Rust: about 14 tokens/s for Qwen3-0.6B on a desktop CPU, bit-exact.'],
     core: ['SNAPE core', 'A sequencer fetches 128-bit instructions; a stream engine feeds four GEMV lanes from DDR; a VPU does norms, softmax, RoPE, SwiGLU, top-k; a KV unit and a Mamba-2 scan unit handle attention and state. v3 is fully pipelined for timing.'],
     stream: ['Stream engine', 'Four AXI read lanes issue exact 256-byte bursts sized by a run-length hint, so weights arrive at full bandwidth while the core computes.'],
     gemv: ['GEMV lanes', 'Exact integer dot products per 32-weight block (W4/W8 x A16 activations), scaled in FP32 and folded into 4 interleaved partial sums so the adder pipelines.'],

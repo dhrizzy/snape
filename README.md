@@ -9,10 +9,25 @@ memory; nothing in the hardware is model-specific.
 | Part | Name | Where |
 |---|---|---|
 | The chip (MPU RTL) | **Snape** | `rtl/`, `vivado/` |
-| Compiler (HF model -> `.mpub` image) | **Potionmaster** | `compiler/potionmaster/` |
-| Quantiser (weights -> Q4_0/Q8_0/BF16, DDR packing) | **HBPrince** | `compiler/potionmaster/hbprince.py` |
-| Host runtime (loads images, runs the token loop) | **Spinner** | `spinner/spinner.py` |
-| Desktop apps (launcher, compiler UI, chat) | **SNAPE / Potionmaster / Spinner** | `apps/` (Tauri) + `compiler/pm_cli.py`, `spinner/sp_cli.py` |
+| ISA, formats, Snape math, bit-exact reference machine | **snape-core** (Rust) | `crates/snape-core` |
+| Compiler (HF model -> `.snp` image) + speed model | **Potionmaster** (Rust) | `crates/potion` |
+| Quantiser (weights -> Q4_0/Q8_0/BF16, DDR packing) | **HBPrince** (Rust) | `crates/snape-core/src/hbprince.rs` |
+| Host runtime / chat engine | **Spinner** (Rust) | `crates/spin` |
+| HuggingFace access (config, safetensors, tokenizers) | **snape-hf** (Rust) | `crates/snape-hf` |
+| Desktop apps (launcher, compiler UI, chat) | **SNAPE / Potionmaster / Spinner** | `apps/` (Tauri, link the crates above) |
+| Executable spec and test oracle | Python reference | `compiler/potionmaster/`, `spinner/` |
+
+Everything users run is Rust. The Python package is the executable specification: the Rust crates are checked
+against it bit for bit (`crates/snape-core/xcheck.py`: 3000 random vector ops and whole models; `crates/potion/xcheck.py`:
+identical plans and byte-identical images for SmolLM2, Qwen3, Granite MoE, Granite-4.0-H), and the RTL tests use it as
+their golden model. RTL simulation runs on **Verilator** (cocotb; `SIM=icarus` still works).
+
+| Tool | Command |
+|---|---|
+| Plan / compile a model | `cargo run --release -p potion -- plan Qwen/Qwen3-0.6B --fpga all` / `... compile Qwen/Qwen3-0.6B --fmt w8` |
+| Chat on the reference machine | `echo '{"cmd":"load","image":"images/x.snp.npz"}' \| cargo run --release -p spin` (JSON lines) |
+| Run an image, dump the scratchpad | `cargo run --release -p snape-core --bin snape-ref -- run IMAGE 17,404 out.bin` |
+| RTL tests (Verilator) | `python tb/test_vpu.py`, `python tb/test_snape_core.py --hybrid` |
 
 ## Model families (bit-exact reference + Potionmaster, Phase 2)
 
@@ -55,10 +70,11 @@ Targets: the RTL is vendor-neutral SystemVerilog for any FPGA with enough fabric
 | Folder | Contents |
 |---|---|
 | `docs/spec.md` | Architecture and ISA spec |
-| `compiler/` | Potionmaster: bit-exact Snape reference (`potionmaster/ref.py`), formats, ISA encoding, HBPrince, the Llama compiler and `hf_check.py`; `pytest compiler/tests` |
+| `crates/` | Rust: `snape-core` (ISA, formats, reference machine, compiler core, speed model), `snape-hf`, `potion` (compiler CLI), `spin` (chat engine) |
+| `compiler/` | Python executable spec / test oracle: reference machine, formats, compiler, `hf_check.py` (vs HF transformers); `pytest compiler/tests` |
 | `rtl/`, `tb/` | SystemVerilog blocks and their cocotb tests |
 | `vivado/` | Reference board build for AMD Vivado (PS + 4 AXI lanes + control port -> bitstream) |
-| `spinner/` | Host runtime: `.snp` images, FPGA board `/dev/mem` backend, reference backend, greedy token loop |
+| `spinner/` | Python host runtime (spec) and `board.py`, the stdlib-only runner for an FPGA board's Linux |
 | `apps/` | Desktop apps (Tauri, Windows/macOS/Linux): Launcher, Potionmaster, Spinner; shared pixel kit in `apps/shared` |
 | `site/` | Project website (GitHub Pages) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
@@ -70,7 +86,8 @@ Three native apps in a green-phosphor pixel style, installed from the latest Git
 - **SNAPE** (launcher): installs, updates, starts and removes the other two, per user, no admin rights.
 - **Potionmaster**: pick a HuggingFace model, see weight size, instructions/token and modelled tok/s on a chosen FPGA target
   (open or vendor toolchains) and the Snape chip, compare models, compile a `.snp` image, hand it to Spinner.
-- **Spinner**: chat with an image on the bit-exact reference machine, or in fast mode (same program, float32 GEMVs).
+- **Spinner**: chat with an image on the bit-exact reference machine (Qwen3-0.6B: ~14 tokens/s on a desktop CPU), with an
+  X-ray of what the MPU did per reply (instructions, weight bytes streamed, vector work, KV rows).
 
 | | |
 |---|---|
@@ -83,10 +100,10 @@ Three native apps in a green-phosphor pixel style, installed from the latest Git
 
 Screenshots: the real app UIs, driven by recorded SNAPE output (`site/data`: Potionmaster plans and Qwen3-0.6B replies).
 
-Each app ships its own Python (python-build-standalone + numpy/tokenizers) and runs it isolated (`python -I`), so the
-user's own Python is never used or changed. Models are read straight from HuggingFace (`compiler/hfio.py`, no torch).
-Installers come from `.github/workflows/apps.yml`; to build locally: `python apps/build.py`, then
-`npx @tauri-apps/cli@2 build` inside `apps/<app>`. Images live in the per-user `SNAPE/images` data folder.
+The apps link the Rust engines directly: a 2-7 MB binary each, nothing else installed, no Python. Models are read
+straight from HuggingFace (`crates/snape-hf`). Installers come from `.github/workflows/apps.yml`; to build locally:
+`python apps/build.py` (shared UI kit + icons), then `npx @tauri-apps/cli@2 build` inside `apps/<app>`. Images live in
+the per-user `SNAPE/images` data folder.
 
 ## Licence
 

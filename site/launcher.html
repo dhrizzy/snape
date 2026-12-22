@@ -26,7 +26,7 @@
         <div class="kicker" data-scramble>// start here</div>
         <h1>Launcher</h1>
         <p>One small download. It finds the newest <span class="sun">Potionmaster</span> and <span class="sky">Spinner</span> for your system, installs them
-           for your user only (no admin), keeps them updated and starts them. Each app carries its own <span class="pink">private Python</span>, so nothing touches yours.</p>
+           for your user only (no admin), keeps them updated and starts them. Every app is a small native <span class="pink">Rust</span> binary: nothing else to install.</p>
         <div class="row"><a class="btn main" href="#get">&#8595; Download</a><a class="btn" href="#how">How it works</a></div>
       </div>
       <div class="art" id="hero-art"></div>
@@ -34,7 +34,7 @@
     <section id="how" class="reveal"><div class="flow focusgroup">
       <div class="frame tilt"><span class="label">1</span><div class="big pink">&#8595;</div><div>download the launcher</div></div>
       <div class="frame tilt"><span class="label">2</span><div class="big sun">&#9670;</div><div>pick Potionmaster or Spinner</div></div>
-      <div class="frame tilt"><span class="label">3</span><div class="big sky">&#9881;</div><div>it installs, per user, with its own Python</div></div>
+      <div class="frame tilt"><span class="label">3</span><div class="big sky">&#9881;</div><div>it installs, per user, in seconds</div></div>
       <div class="frame tilt"><span class="label">4</span><div class="big lime">&#9654;</div><div>start, update or remove any time</div></div>
     </div></section>
     <section class="reveal"><h2 class="sec fxt">What an install looks like</h2>
@@ -55,7 +55,7 @@
   const big = await sprite('snape', 16, 'color'); $('#hero-art').append(big); big.reveal(1000);
   big.addEventListener('click', () => { burst(big, 70); sfx.ok(); });
   const steps = [['s', '> latest release ... v1.0.0'], ['', '  Potionmaster_1.0.0 for this system'], ['', '  downloading ['], ['ok', '  installed for this user (no admin)'],
-                 ['', '  private Python 3.12 + numpy ready'], ['s', '> Spinner_1.0.0'], ['', '  downloading ['], ['ok', '  installed, snape-spinner:// links registered'], ['ok', '> both apps ready. press START.']];
+                 ['', '  native Rust engine, no runtime to install'], ['s', '> Spinner_1.0.0'], ['', '  downloading ['], ['ok', '  installed, snape-spinner:// links registered'], ['ok', '> both apps ready. press START.']];
   let run = 0;
   async function demo() {
     const me = ++run, box = $('#inst'); box.replaceChildren();
