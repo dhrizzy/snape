@@ -18,7 +18,7 @@ from pathlib import Path
 
 APPS = Path(__file__).resolve().parent
 ROOT = APPS.parent
-ICON = {'potionmaster': 'potionmaster', 'spinner': 'snape', 'launcher': 'snape'}
+ICON = {'potionmaster': 'potionmaster', 'spinner': 'spinner', 'launcher': 'snape'}
 PKGS = {'potionmaster': ['numpy<3'], 'spinner': ['numpy<3', 'tokenizers>=0.20,<1']}   # tokenizers 1.0 dropped Tokenizer.encode
 SOURCES = ['compiler/potionmaster', 'compiler/hfio.py', 'compiler/pm_cli.py', 'spinner/spinner.py', 'spinner/sp_cli.py']
 PY = '3.12'

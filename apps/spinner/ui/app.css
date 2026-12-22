@@ -6,7 +6,7 @@ main { flex: 1; min-height: 0; display: flex; gap: 16px; padding: 20px 16px 12px
 .pill { border: 1px solid var(--g4); padding: 4px 10px; font: 11px var(--title); text-transform: uppercase; }
 .pill.live { color: var(--g); border-color: var(--g2); animation: pulse 2s infinite; }
 .avatar-box { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-#avatar canvas { width: 162px; height: 153px; animation: bob 2.4s steps(4) infinite; }
+#avatar canvas { width: 156px; height: 143px; animation: bob 2.4s steps(4) infinite; }
 @keyframes bob { 50% { transform: translateY(-4px); } }
 #mood { font-size: 11px; }
 .imgs { max-height: 190px; overflow: auto; gap: 4px; }

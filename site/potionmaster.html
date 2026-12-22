@@ -29,7 +29,7 @@
         <div class="kicker" data-scramble>// the compiler</div>
         <h1>Potionmaster</h1>
         <p>Brews HuggingFace checkpoints into SNAPE images. Pick a model and a weight format and it tells you how big it is, how many
-           instructions a token takes and how fast it runs on the <span class="sun">ZCU102 FPGA</span> and the <span class="pink">Snape chip</span>. Then one button compiles it.</p>
+           instructions a token takes and how fast it runs on <span class="sun">your FPGA</span> (open or vendor toolchains) and the <span class="pink">Snape chip</span>. Then one button compiles it.</p>
         <div class="row"><a class="btn main" href="#try">&#9654; Try it here</a><a class="btn" href="launcher.html">&#8595; Get it via the launcher</a></div>
       </div>
       <div class="art" id="hero-art"></div>
@@ -40,6 +40,7 @@
         <div class="col">
           <div class="frame"><span class="label">model</span><div class="chips" id="models"></div></div>
           <div class="frame"><span class="label">weights</span><div class="chips" id="fmts"></div></div>
+          <div class="frame"><span class="label">fpga target</span><div class="chips" id="fpgas"></div></div>
           <canvas id="pot" class="px" width="96" height="72" aria-hidden="true"></canvas>
         </div>
         <div class="col">
@@ -51,7 +52,7 @@
           <div class="frame" data-zoom><span class="label">modelled tokens / s (log scale)</span><div id="bars"></div><div class="faint" id="busy" style="margin-top:8px"></div></div>
         </div>
       </div>
-      <div class="faint" style="margin-top:10px">These are real Potionmaster plans (snape-perf model, position 0). The app plans any HuggingFace model; this page carries a few.</div>
+      <div class="faint" style="margin-top:10px">These are real Potionmaster plans (snape-perf model, position 0). * = open-source toolchain (Yosys + nextpnr). Clocks and DDR per target are modelled, not measured. The app plans any HuggingFace model; this page carries a few.</div>
     </section>
 
     <section class="reveal"><div class="grid3">
@@ -81,19 +82,20 @@
     bubbles = bubbles.filter(b => { b.y -= b.v; c.fillStyle = b.c; c.fillRect(b.x | 0, b.y | 0, 2, 2); return b.y > top - 26; });
     heat = Math.max(.2, heat - .004); requestAnimationFrame(f); })();
   const plans = await fetch('data/demo_plans.json').then(r => r.json());
-  const models = [...new Set(Object.keys(plans).map(k => k.split('|')[0]))];
-  let m = models[0], fmt = 'w4';
+  const models = [...new Set(Object.keys(plans).filter(k => k[0] !== '_').map(k => k.split('|')[0]))];
+  let m = models[0], fmt = 'w4', fpga = plans._fpgas[0].name;
   const chip = (box, items, cur, set) => { box.replaceChildren(...items.map(([v, l]) => h('button', { class: 'chip' + (v === cur ? ' on' : ''), onclick: e => { box.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === e.target)); set(v); } }, l))); };
   chip($('#models'), models.map(x => [x, x.split('/')[1]]), m, v => { m = v; show(); });
   chip($('#fmts'), [['w4', '4-bit'], ['w8', '8-bit'], ['w16', 'BF16']], fmt, v => { fmt = v; show(); });
+  chip($('#fpgas'), plans._fpgas.map(f => [f.name, f.name.split(' (')[0] + (f.open ? ' *' : '')]), fpga, v => { fpga = v; show(); });
   const count = (el, to, dec) => { el.dataset.n = to; el.dataset.dec = dec; SITE.countUp(el); };
   function show() {
     const p = plans[`${m}|${fmt}`]; if (!p) return; heat = 1; sfx.bubble();
     count($('#gb'), p.weight_gb, 2); count($('#ins'), p.instr, 0); count($('#kvmb'), p.kv_mb || 0, 0);
-    const rows = p.perf.filter(r => r.pos === 0); $('#bars').replaceChildren();
+    const rows = p.perf.filter(r => r.pos === 0 && (r.chip || r.hw === fpga)); $('#bars').replaceChildren();
     for (const r of rows) {
       const fill = h('div', { class: 'fill' }), v = h('div', { class: 'v' }, '0');
-      $('#bars').append(h('div', { class: 'hw' + (r.hw.startsWith('ZCU') ? '' : ' cr') }, h('span', { class: 'dim' }, r.hw.startsWith('ZCU') ? 'ZCU102 FPGA' : r.hw.includes('aggr') ? 'chip (aggressive)' : 'Snape chip'), h('div', {}, fill), v));
+      $('#bars').append(h('div', { class: 'hw' + (r.chip ? ' cr' : '') }, h('span', { class: 'dim' }, !r.chip ? r.hw.split(' (')[0] : r.hw.includes('aggr') ? 'chip (aggressive)' : 'Snape chip'), h('div', {}, fill), v));
       requestAnimationFrame(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`); count(v, r.tok_s, r.tok_s < 100 ? 1 : 0);
     }
     $('#busy').textContent = 'FPGA time goes to: ' + Object.entries(rows[0].busy).map(([k, v]) => `${k} ${v}%`).join(' | ');

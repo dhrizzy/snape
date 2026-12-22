@@ -43,6 +43,20 @@ class HW:
 
 ZCU102 = HW('ZCU102 (250 MHz, PS DDR 16 GB/s x0.85, PL DDR 4.8 GB/s x0.8)', f_hz=250e6, w_bw=16e9 * 0.85,
             kv_bw=4.8e9 * 0.8, mac_bpc=64, vpu_lanes=16, vpu_lat=12, mem_lat=150)
+# FPGA targets for planning. The RTL is vendor-neutral SystemVerilog (Xilinx primitives only behind `ifdef SYNTHESIS`
+# in the shell); clocks and DDR figures are modelled from datasheet-level numbers, not measured. key -> HW
+FPGAS = {
+    'zynqmp': replace(ZCU102, name='Zynq UltraScale+ (AMD Vivado) 250 MHz, DDR4 16 GB/s'),
+    'versal': HW('Versal AI Edge (AMD Vivado) 400 MHz, LPDDR4 34 GB/s', f_hz=400e6, w_bw=34e9 * 0.8, kv_bw=34e9 * 0.8 * .25, mac_bpc=64, mem_lat=180),
+    'kintex7': HW('Kintex-7 (AMD Vivado) 200 MHz, DDR3 12.8 GB/s', f_hz=200e6, w_bw=12.8e9 * 0.8, kv_bw=12.8e9 * 0.8 * .25, mac_bpc=64, mem_lat=150),
+    'artix7': HW('Artix-7 (AMD Vivado, free) 150 MHz, DDR3 3.2 GB/s', f_hz=150e6, w_bw=3.2e9 * 0.8, kv_bw=3.2e9 * 0.8 * .25, mac_bpc=64, mem_lat=120),
+    'agilex7': HW('Agilex 7 (Intel Quartus) 400 MHz, DDR4 25.6 GB/s', f_hz=400e6, w_bw=25.6e9 * 0.8, kv_bw=25.6e9 * 0.8 * .25, mac_bpc=64, mem_lat=180),
+    'cyclone10': HW('Cyclone 10 GX (Intel Quartus) 200 MHz, DDR3 6.4 GB/s', f_hz=200e6, w_bw=6.4e9 * 0.8, kv_bw=6.4e9 * 0.8 * .25, mac_bpc=64, mem_lat=140),
+    'ecp5': HW('Lattice ECP5 (open: Yosys + nextpnr) 80 MHz, DDR3 1.6 GB/s', f_hz=80e6, w_bw=1.6e9 * 0.8, kv_bw=1.6e9 * 0.8 * .25, mac_bpc=64, mem_lat=100),
+    'gowin': HW('Gowin GW5A (open: Yosys + nextpnr) 100 MHz, DDR3 3.2 GB/s', f_hz=100e6, w_bw=3.2e9 * 0.8, kv_bw=3.2e9 * 0.8 * .25, mac_bpc=64, mem_lat=110),
+}
+# shortcut: single-DDR boards share one memory between weights and KV; modelled as 1/4 of it for KV, refine per board
+
 CHIP = HW('Snape chip (1 GHz, 8 dies x 16 TB/s x0.8, conservative)', f_hz=1e9, w_bw=128e12 * 0.8,
           kv_bw=128e12 * 0.8, mac_bpc=128e12 / 1e9, vpu_lanes=4096, vpu_lat=12, mem_lat=60,
           layer_sync_s=2 * 0.25e-6)   # 2 all-reduces/layer; mpu_fit's +0.10 us "layer overhead" is now modelled per op

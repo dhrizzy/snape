@@ -27,9 +27,9 @@
     <section id="lab" class="page on">
       <div class="side col">
         <div class="frame"><span class="label">1 &middot; model</span>
-          <input id="model" placeholder="HuggingFace id, e.g. Qwen/Qwen3-0.6B" autocomplete="off" spellcheck="false" aria-label="Model id">
+          <input id="model" placeholder="any HuggingFace id or URL" autocomplete="off" spellcheck="false" aria-label="Model id, URL or folder">
           <div id="suggest" class="suggest" role="listbox"></div>
-          <div class="row presets" id="presets"></div>
+          <div class="row" style="margin-top:8px"><button class="btn" id="folder">&#128193; Local folder</button><span class="faint small">or pick one on the right</span></div>
         </div>
         <div class="frame"><span class="label">2 &middot; weights</span>
           <div class="row" data-group="fmt"><button class="chip on" data-v="w4">4-bit</button><button class="chip" data-v="w8">8-bit</button><button class="chip" data-v="w16">BF16</button></div>
@@ -40,16 +40,25 @@
         <div class="frame"><span class="label">4 &middot; kv cache</span>
           <div class="row" data-group="kv"><button class="chip on" data-v="bf16">BF16</button><button class="chip" data-v="kv8">8-bit</button></div>
         </div>
+        <div class="frame"><span class="label">5 &middot; fpga target</span>
+          <div class="faint small">open toolchains</div><div class="row" data-group="fpga" id="fpga-open"></div>
+          <div class="faint small">vendor toolchains (licensed / free editions)</div><div class="row" data-group="fpga" id="fpga-vendor"></div>
+        </div>
         <button class="btn main" id="plan">&#9654; Brew plan</button>
         <div class="row"><button class="btn" id="tocompare" disabled>+ Compare</button><button class="btn" id="tocompile" disabled>&#9881; Compile</button></div>
       </div>
       <div class="stage col">
-        <div class="frame hero dither" id="hero">
-          <canvas id="cauldron" class="px" width="96" height="72" aria-hidden="true"></canvas>
+        <div class="frame hero" id="hero">
+          <canvas id="cauldron" class="px" width="32" height="30" aria-hidden="true"></canvas>
           <div class="hero-text">
-            <h2 id="hero-title" class="chroma">Pick a model</h2>
-            <div id="hero-sub" class="dim">The cauldron shows weight size, instructions per token and modelled tokens/s on the ZCU102 FPGA and the Snape chip.</div>
+            <h2 id="hero-title" class="chroma">Pick any model</h2>
+            <div id="hero-sub" class="dim">Search HuggingFace below, paste a link or open a local folder, then Brew. You get weight size, instructions per token and modelled tokens/s on your FPGA target and the Snape chip.</div>
           </div>
+        </div>
+        <div class="frame" id="browser" data-zoom><span class="label">model browser &middot; huggingface</span>
+          <div class="row"><div class="row" data-group="sort" id="sorts"><button class="chip on" data-v="downloads">Most downloaded</button><button class="chip" data-v="trending">Trending</button><button class="chip" data-v="likes">Most liked</button><button class="chip" data-v="createdAt">Newest</button></div>
+            <span class="grow"></span><input id="q" placeholder="filter: qwen, llama, granite ..." style="width:260px" aria-label="Filter models"></div>
+          <div id="cards" class="mcards"></div>
         </div>
         <div class="stats row focusgroup" id="stats" hidden>
           <div class="frame stat tilt"><span class="label">weights</span><div class="big" id="s-gb">-</div><div class="dim">GB</div></div>

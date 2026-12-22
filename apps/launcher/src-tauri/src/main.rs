@@ -10,7 +10,7 @@ use tauri::Emitter;
 use tauri_plugin_dialog::DialogExt;
 
 const REPO: &str = "dhrizzy/snape";
-const APPS: [(&str, &str); 2] = [("Potionmaster", "potionmaster"), ("Spinner", "spinner")]; // product, binary
+const APPS: [(&str, &str); 2] = [("Potionmaster", "Potionmaster"), ("Spinner", "Spinner")]; // product, binary (tauri mainBinaryName)
 
 fn state_file() -> PathBuf { data_dir().join("launcher.json") }
 fn state() -> Value { std::fs::read_to_string(state_file()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({})) }
@@ -118,7 +118,7 @@ fn install_file(product: &str, file: &Path) -> Result<(), String> {
         run(Command::new("chmod").arg("755").arg(&dst))?;
         let apps = home().join(".local/share/applications");
         let _ = std::fs::create_dir_all(&apps);
-        std::fs::write(apps.join(format!("snape-{}.desktop", binary(product)?)), format!(
+        std::fs::write(apps.join(format!("snape-{}.desktop", binary(product)?.to_lowercase())), format!(
             "[Desktop Entry]\nType=Application\nName={product}\nExec=\"{}\" %u\nCategories=Development;\nTerminal=false\n{}",
             dst.display(), if product == "Spinner" { "MimeType=x-scheme-handler/snape-spinner;\n" } else { "" })).map_err(|e| e.to_string())
     }
@@ -172,7 +172,7 @@ async fn uninstall(product: String) -> Result<(), String> {
             std::fs::remove_dir_all(&p).map_err(|e| e.to_string())?;
         } else {
             std::fs::remove_file(&p).map_err(|e| e.to_string())?;
-            let _ = std::fs::remove_file(home().join(format!(".local/share/applications/snape-{}.desktop", binary(&product)?)));
+            let _ = std::fs::remove_file(home().join(format!(".local/share/applications/snape-{}.desktop", binary(&product)?.to_lowercase())));
         }
         let mut st = state();
         if let Some(o) = st.as_object_mut() { o.remove(&product); }

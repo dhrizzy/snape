@@ -48,7 +48,7 @@
       <div class="frame stat tilt reveal"><span class="label">families</span><div class="big" data-n="4">0</div><div class="dim">model families on one core</div></div>
       <div class="frame stat tilt reveal"><span class="label">bit-exact</span><div class="big pink" data-n="1003">0</div><div class="dim">logits matched per token in RTL simulation</div></div>
       <div class="frame stat tilt reveal"><span class="label">vpu</span><div class="big sky" data-n="200">0</div><div class="dim">random vector ops, exact to the bit</div></div>
-      <div class="frame stat tilt reveal"><span class="label">smollm2 135m</span><div class="big sun" data-n="137">0</div><div class="dim">modelled tok/s on the ZCU102 FPGA (W4)</div></div>
+      <div class="frame stat tilt reveal"><span class="label">smollm2 135m</span><div class="big sun" data-n="137">0</div><div class="dim">modelled tok/s on a Zynq-class FPGA (W4)</div></div>
     </div></section>
 
     <section id="apps"><h2 class="sec fxt">Three apps</h2><div class="grid3">
@@ -124,7 +124,7 @@
     hbp: ['HBPrince quantiser', 'GGML-style Q4_0 / Q8_0 blocks with FP16 scales, BF16 routers, W8 for SSM input projections, and an exact KV smoothing so the 8-bit KV cache stays accurate.'],
     pm: ['Potionmaster compiler', 'One decoder compiler for five model families. It lays weights out for the 4-lane stream engine and emits a small program (hundreds to a few thousand instructions per token).'],
     img: ['image.snp', 'Everything the chip needs: packed weights, the per-token program, constants and RoPE tables. Spinner loads it into DDR (or into the reference machine).'],
-    sp: ['Spinner runtime', 'Drives the core through AXI-Lite registers on the ZCU102, or runs the bit-exact reference machine on any PC. Fast mode swaps in float32 BLAS GEMVs for quick chats.'],
+    sp: ['Spinner runtime', 'Drives the core through AXI-Lite registers on an FPGA board, or runs the bit-exact reference machine on any PC. Fast mode swaps in float32 BLAS GEMVs for quick chats.'],
     core: ['SNAPE core', 'A sequencer fetches 128-bit instructions; a stream engine feeds four GEMV lanes from DDR; a VPU does norms, softmax, RoPE, SwiGLU, top-k; a KV unit and a Mamba-2 scan unit handle attention and state. v3 is fully pipelined for timing.'],
     stream: ['Stream engine', 'Four AXI read lanes issue exact 256-byte bursts sized by a run-length hint, so weights arrive at full bandwidth while the core computes.'],
     gemv: ['GEMV lanes', 'Exact integer dot products per 32-weight block (W4/W8 x A16 activations), scaled in FP32 and folded into 4 interleaved partial sums so the adder pipelines.'],
@@ -143,12 +143,12 @@
   const tm = $('#tm'); const say = (cls, s) => { const d = h('div', { class: 'l ' + cls }); d.innerHTML = s; tm.insertBefore(d, inp.parentNode); tm.scrollTop = tm.scrollHeight; return d; };
   const row = h('div', { class: 'l' }, h('span', { class: 'p' }, 'snape$ ')); const inp = h('input', { 'aria-label': 'terminal input', spellcheck: 'false', autocomplete: 'off' }); row.append(inp); tm.append(row);
   tm.addEventListener('click', () => inp.focus());
-  const models = [...new Set(Object.keys(plans).map(k => k.split('|')[0]))];
+  const models = [...new Set(Object.keys(plans).filter(k => k[0] !== '_').map(k => k.split('|')[0]))];
   const hist = []; let hi = 0;
   const CMD = {
     help: () => say('o', 'commands: <span class="c">models</span>, <span class="c">plan &lt;n&gt; [w4|w8|w16]</span>, <span class="c">chat &lt;n&gt;</span>, <span class="c">units</span>, <span class="c">about</span>, <span class="c">clear</span>, <span class="c">party</span>'),
     models: () => models.forEach((m, i) => say('o', `  <span class="c">${i}</span> ${m}`)),
-    about: () => say('o', 'SNAPE: open NPU decode engine. RTL + Potionmaster + HBPrince + Spinner. Next stop: real tokens on the ZCU102.'),
+    about: () => say('o', 'SNAPE: open NPU decode engine. RTL + Potionmaster + HBPrince + Spinner. Next stop: real tokens on FPGA boards, open and vendor toolchains alike.'),
     units: () => say('o', 'stream engine | GEMV x4 | VPU (19 ops) | KV unit | Mamba-2 scan | sequencer + 4-bank scratchpad'),
     clear: () => [...tm.querySelectorAll('.l')].forEach(l => l !== row && l.remove()),
     party: () => { document.body.classList.toggle('party'); say('o', 'party mode toggled'); },
@@ -157,7 +157,7 @@
       if (!p) return say('bad', 'no such plan: try <span class="c">models</span>');
       say('o', `brewing ${m} (${f}) ...`); await sleep(300);
       say('o', `  weights <span class="hot">${p.weight_gb} GB</span> | program <span class="hot">${p.instr}</span> instr/token | KV ${p.kv_mb} MB @ ${p.ctx}`);
-      for (const r of p.perf.filter(r => r.pos === 0)) { const bar = '#'.repeat(Math.max(1, Math.round(Math.log10(Math.max(1, r.tok_s)) * 6))); say('o', `  ${(r.hw.startsWith('ZCU') ? 'ZCU102 FPGA' : r.hw.includes('aggr') ? 'chip (aggr.)' : 'Snape chip').padEnd(13)} <span class="sun">${bar}</span> ${r.tok_s.toLocaleString()} tok/s`); await sleep(120); }
+      for (const r of p.perf.filter(r => r.pos === 0)) { const bar = '#'.repeat(Math.max(1, Math.round(Math.log10(Math.max(1, r.tok_s)) * 6))); say('o', `  ${(!r.chip ? r.hw.split(' (')[0] : r.hw.includes('aggr') ? 'chip (aggr.)' : 'Snape chip').padEnd(26)} <span class="sun">${bar}</span> ${r.tok_s.toLocaleString()} tok/s`); await sleep(120); }
       sfx.ok();
     },
     chat: async (n = '0') => {

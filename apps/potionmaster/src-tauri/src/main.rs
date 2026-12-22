@@ -3,6 +3,7 @@
 use serde_json::{json, Value};
 use snapecore::{images_dir, cache_dir, locate, safe_image_name, urlencode};
 use tauri::{Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 /// pm_cli with these args; {"progress": ...} lines are forwarded as "pm-progress" events while it runs.
@@ -43,10 +44,19 @@ fn delete_image(file: String) -> Result<(), String> {
     std::fs::remove_file(images_dir().join(file)).map_err(|e| e.to_string())
 }
 
+/// A local checkpoint folder (config.json + *.safetensors + tokenizer.json).
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle) -> Option<String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog().file().set_title("Checkpoint folder (config.json + safetensors)").pick_folder(move |f| { let _ = tx.send(f); });
+    rx.recv().ok().flatten().map(|f| f.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![pm, paths, open_path, open_spinner, delete_image])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![pm, paths, open_path, open_spinner, delete_image, pick_folder])
         .run(tauri::generate_context!())
         .expect("Potionmaster failed to start");
 }

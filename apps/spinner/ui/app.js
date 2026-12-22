@@ -4,11 +4,11 @@ const opt = { mode: store.get('mode', 'fast'), n: '64' };
 let image = null, loaded = false, busy = false, live = null, times = [], mood = 'idle';
 
 // ---------------- animated Snape head: blink, look around while thinking, mouth moves while talking
-const avatar = { cv: null, rows: null, pal: null, scale: 8 };
+const avatar = { cv: null, rows: null, pal: null, scale: 13 };
 async function initAvatar() {
   const s = (await CRT.art()).snape;
   avatar.rows = s.rows; avatar.pal = s.palette;
-  avatar.cv = h('canvas', { class: 'px', width: 18 * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
+  avatar.cv = h('canvas', { class: 'px', width: s.rows[0].length * avatar.scale, height: s.rows.length * avatar.scale, 'aria-hidden': 'true' });
   $('#avatar').append(avatar.cv);
   let t = 0;
   setInterval(() => { t++; drawAvatar(t); }, 120);
@@ -16,11 +16,13 @@ async function initAvatar() {
 function drawAvatar(t) {
   const { cv, pal, scale } = avatar, c = cv.getContext('2d');
   let rows = avatar.rows.slice();
-  // rows 9-10: eyes 'SBSSSSBS' inside the face; look sideways while thinking, blink now and then
-  const look = mood === 'think' ? (Math.floor(t / 8) % 2 ? 'BSSSSBSS' : 'SSBSSSSB') : 'SBSSSSBS';
-  const blink = mood !== 'think' && t % 38 < 2;
-  rows = rows.map((r, y) => y === 9 || y === 10 ? r.slice(0, 5) + (blink && y === 9 ? 'SSSSSSSS' : look) + r.slice(13) : r);
-  if (mood === 'talk' && t % 2) rows[12] = rows[12].slice(0, 7) + 'SKKS' + rows[12].slice(11);
+  // eyes are 'E' pixels, the mouth 'M': blink hides the eyes, thinking glances sideways, talking opens the mouth
+  const blink = mood !== 'think' && t % 38 < 2, dx = mood === 'think' ? (Math.floor(t / 8) % 2 ? -1 : 1) : 0;
+  rows = rows.map(r => {
+    let o = blink ? r.replace(/E/g, 'S') : r;
+    if (dx && !blink) { const a = [...o.replace(/E/g, 'S')]; [...r].forEach((ch, x) => { if (ch === 'E' && a[x + dx] === 'S') a[x + dx] = 'E'; }); o = a.join(''); }
+    return mood === 'talk' && t % 2 ? o.replace(/M/g, 'B') : o;
+  });
   c.clearRect(0, 0, cv.width, cv.height);
   rows.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== '.') { c.fillStyle = pal[ch] || '#000'; c.fillRect(x * scale, y * scale, scale, scale); } }));
 }

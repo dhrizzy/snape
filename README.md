@@ -50,15 +50,15 @@ v3 is the timing-ready version: synchronous-read banked scratchpad (`rtl/spad.sv
 
 Tests: `tb/test_*.py` (cocotb + Icarus); run with the toolchain from `env.ps1`.
 
-Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (reference + compiler, 5 model families on real checkpoints); v1 architecture (ISA v0.3, run-ahead stream engine, A16 activations, BF16 KV) and v2 RTL in progress.
+Targets: the RTL is vendor-neutral SystemVerilog for any FPGA with enough fabric, through open (Yosys + nextpnr) or vendor flows (AMD Vivado, Intel Quartus, ...); a reference board build lives in `vivado/`. Status: **v0** tagged (reference + compiler, 5 model families on real checkpoints); v1 architecture (ISA v0.3, run-ahead stream engine, A16 activations, BF16 KV) and v2 RTL in progress.
 
 | Folder | Contents |
 |---|---|
 | `docs/spec.md` | Architecture and ISA spec |
 | `compiler/` | Potionmaster: bit-exact Snape reference (`potionmaster/ref.py`), formats, ISA encoding, HBPrince, the Llama compiler and `hf_check.py`; `pytest compiler/tests` |
 | `rtl/`, `tb/` | SystemVerilog blocks and their cocotb tests |
-| `vivado/` | ZCU102 build (`scripts/build_zcu102.tcl`: PS + 4 HP lanes + HPC0 + HPM0 -> bitstream + XSA) |
-| `spinner/` | Host runtime: `.snp` images, ZCU102 `/dev/mem` backend, reference backend, greedy token loop |
+| `vivado/` | Reference board build for AMD Vivado (PS + 4 AXI lanes + control port -> bitstream) |
+| `spinner/` | Host runtime: `.snp` images, FPGA board `/dev/mem` backend, reference backend, greedy token loop |
 | `apps/` | Desktop apps (Tauri, Windows/macOS/Linux): Launcher, Potionmaster, Spinner; shared pixel kit in `apps/shared` |
 | `site/` | Project website (GitHub Pages) |
 | `sim/` | Performance model (`mpu_fit.py`) and functional ISA proof (`mpu_emu.py`) on real Hugging Face configs |
@@ -68,13 +68,14 @@ Target: Xilinx ZCU102 (Zynq UltraScale+ XCZU9EG). Status: **v0** tagged (referen
 Three native apps in a green-phosphor pixel style, installed from the latest GitHub Release:
 
 - **SNAPE** (launcher): installs, updates, starts and removes the other two, per user, no admin rights.
-- **Potionmaster**: pick a HuggingFace model, see weight size, instructions/token and modelled tok/s on the ZCU102 and
-  the Snape chip, compare models, compile a `.snp` image, hand it to Spinner.
+- **Potionmaster**: pick a HuggingFace model, see weight size, instructions/token and modelled tok/s on a chosen FPGA target
+  (open or vendor toolchains) and the Snape chip, compare models, compile a `.snp` image, hand it to Spinner.
 - **Spinner**: chat with an image on the bit-exact reference machine, or in fast mode (same program, float32 GEMVs).
 
 | | |
 |---|---|
-| ![Potionmaster Lab](site/shots/potionmaster-lab.png) | ![Potionmaster Compare](site/shots/potionmaster-compare.png) |
+| ![Potionmaster model browser](site/shots/potionmaster-browser.png) | ![Potionmaster Lab](site/shots/potionmaster-lab.png) |
+| ![Potionmaster Compare](site/shots/potionmaster-compare.png) | ![Site: Potionmaster page](site/shots/site-potionmaster.png) |
 | ![Potionmaster Cauldron](site/shots/potionmaster-cauldron.png) | ![Any panel opens big](site/shots/potionmaster-focus.png) |
 | ![Spinner chat](site/shots/spinner-chat.png) | ![Spinner session opened big](site/shots/spinner-focus.png) |
 | ![Launcher](site/shots/launcher.png) | ![Boot sequence](site/shots/boot.png) |

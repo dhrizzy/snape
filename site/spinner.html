@@ -32,7 +32,7 @@
         <div class="kicker" data-scramble>// the runtime</div>
         <h1>Spinner</h1>
         <p>Talks to models compiled for SNAPE. Run them on the <span class="hot">bit-exact reference machine</span> (exactly what the chip computes),
-           in <span class="pink">fast mode</span> for quick chats, or on the <span class="sun">ZCU102 board</span> once it is up. Tokens stream in live with their speed.</p>
+           in <span class="pink">fast mode</span> for quick chats, or on an <span class="sun">FPGA board</span> once it is up. Tokens stream in live with their speed.</p>
         <div class="row"><a class="btn main" href="#try">&#9654; Watch it talk</a><a class="btn" href="launcher.html">&#8595; Get it via the launcher</a></div>
       </div>
       <div class="art" id="hero-art"></div>
@@ -51,7 +51,7 @@
     <section class="reveal"><div class="grid3">
       <div class="frame feat tilt"><span class="label">exact</span><h2>Bit-exact</h2><p>The reference machine executes the same program the chip runs, word for word.</p></div>
       <div class="frame feat tilt"><span class="label">fast</span><h2>Fast mode</h2><p>Same program with float32 BLAS GEMVs: same answers in practice, a few times quicker.</p></div>
-      <div class="frame feat tilt"><span class="label">board</span><h2>ZCU102</h2><p>Drives the FPGA through AXI-Lite and /dev/mem: cycles and stalls per token, straight from hardware.</p></div>
+      <div class="frame feat tilt"><span class="label">board</span><h2>Any FPGA</h2><p>Drives the core through AXI-Lite: cycles and stalls per token, straight from hardware. Open (Yosys + nextpnr) and vendor flows.</p></div>
     </div></section>
     <section class="reveal"><h2 class="sec fxt">Screenshots</h2><div class="shots" id="shot-grid"></div></section>
     <footer class="site">Spinner is part of SNAPE. <a href="index.html">Back home</a></footer>

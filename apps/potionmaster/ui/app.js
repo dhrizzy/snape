@@ -1,51 +1,32 @@
 // Potionmaster UI. Backend: Tauri commands in src-tauri (pm = compiler/pm_cli.py in the bundled Python).
 const { $, h, sfx, toast, invoke, listen, burst, scramble, store, sleep } = CRT;
-const PRESETS = [
-  ['Qwen3-0.6B', 'Qwen/Qwen3-0.6B'], ['SmolLM2-135M', 'HuggingFaceTB/SmolLM2-135M'], ['Llama-3.2-1B', 'unsloth/Llama-3.2-1B-Instruct'],
-  ['Gemma-3-1B', 'unsloth/gemma-3-1b-it'], ['Granite MoE', 'ibm-granite/granite-3.1-1b-a400m-instruct'],
-  ['Granite-4-H', 'ibm-granite/granite-4.0-h-1b'], ['Qwen3-30B MoE', 'Qwen/Qwen3-30B-A3B'],
-];
-const opt = { fmt: 'w4', ctx: '8192', kv: 'bf16' };
+const opt = { fmt: 'w4', ctx: '8192', kv: 'bf16', fpga: store.get('fpga', 'zynqmp') };
 let plan = null, compiling = false, paths = {};
 const compares = store.get('compares', []);
 
-// ---------------- the cauldron: procedural pixel scene, heat 0 (idle) .. 1 (compiling)
+// ---------------- the cauldron: the pixel sprite from art.json; fire and bubbles only while something brews
 function cauldron(cv) {
-  const c = cv.getContext('2d'), W = cv.width, H = cv.height, G = CRT.GREENS;
-  let heat = .15, bubbles = [], steam = [], t = 0;
-  const px = (x, y, col, w = 1, hh = 1) => { c.fillStyle = col; c.fillRect(x | 0, y | 0, w, hh); };
+  const c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  let heat = 0, bubbles = [], steam = [], t = 0, spr = null;
+  CRT.art().then(a => spr = a.cauldron);
+  const px = (x, y, col) => { c.fillStyle = col; c.fillRect(x | 0, y | 0, 1, 1); };
   function frame() {
-    t++;
-    c.clearRect(0, 0, W, H);
-    const cx = W / 2, top = 34, rim = 30;
-    for (let i = 0; i < 26 * (.4 + heat); i++) {                         // fire tongues
-      const x = cx - 22 + Math.random() * 44, hgt = 3 + Math.random() * 10 * (.5 + heat);
-      for (let y = 0; y < hgt; y++) px(x, H - 4 - y, y > hgt * .6 ? G[2] : y > hgt * .3 ? G[3] : G[4]);
+    t++; c.clearRect(0, 0, W, H);
+    const G = CRT.GREENS, A = CRT.ACCENTS, ox = 4, oy = 11;
+    if (spr) spr.rows.forEach((r, y) => [...r].forEach((ch, x) => ch !== '.' && px(ox + x, oy + y, ch === 'L' && heat > .1 && (x + t / 3 | 0) % 7 === 0 ? spr.palette.l : spr.palette[ch])));
+    if (heat > .05) {
+      for (let x = 9; x < 23; x++) if (Math.random() < heat * .8) { const hh = 1 + (Math.random() * 3 * heat | 0); for (let y = 0; y < hh; y++) px(x, H - 1 - y, y === hh - 1 ? A[2] : A[4]); }
+      if (Math.random() < heat * .5) bubbles.push({ x: ox + 4 + (Math.random() * 16 | 0), y: oy + 2, c: Math.random() < .5 ? A[(Math.random() * 5) | 0] : spr?.palette.l || G[4] });
+      if (Math.random() < heat * .15) steam.push({ x: ox + 6 + (Math.random() * 12 | 0), y: oy - 1, life: 24 });
     }
-    px(cx - 26, H - 4, G[1], 52, 2);                                     // logs
-    for (let y = 0; y < 26; y++) {                                       // pot body (round bottom)
-      const half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((y - 4) / 24, 2))) * rim);
-      px(cx - half, top + y, '#000', half * 2, 1); px(cx - half, top + y, G[1]); px(cx + half - 1, top + y, G[1]);
-      if (y > 18) px(cx - half + 2, top + y, G[0], half * 2 - 4, 1);
-    }
-    px(cx - rim - 3, top - 2, G[2], (rim + 3) * 2, 3); px(cx - rim - 3, top - 2, G[4], (rim + 3) * 2, 1);   // rim
-    for (let y = 2; y < 9; y++) { const half = Math.round(Math.sqrt(Math.max(0, 1 - Math.pow((y - 4) / 24, 2))) * rim) - 2; px(cx - half, top + y, y < 4 ? G[2] : G[1], half * 2, 1); }   // brew
-    const wob = Math.sin(t / 8) * 1.2;                                   // liquid surface
-    for (let x = -rim + 2; x < rim - 2; x++) px(cx + x, top + 1 + Math.round(Math.sin((x + t / 2) / 4) * .8 * (1 + heat) + wob * (x / rim)), G[3]);
-    if (Math.random() < .12 + heat * .6) bubbles.push({ x: cx - rim + 6 + Math.random() * (rim * 2 - 12), y: top + 6, r: Math.random() < .3 ? 2 : 1, v: .3 + Math.random() * .5, c: Math.random() < .4 ? CRT.ACCENTS[(Math.random() * 5) | 0] : null });
-    bubbles = bubbles.filter(b => {
-      b.y -= b.v; b.x += Math.sin(b.y / 3) * .2;
-      if (b.y < top - 1) { if (Math.random() < .5) { steam.push({ x: b.x, y: top - 4, life: 40 }); if (heat > .5 && Math.random() < .2) sfx.bubble(); } return false; }
-      px(b.x, b.y, b.c || G[4], b.r, b.r); return true;
-    });
-    if (Math.random() < heat * .3) steam.push({ x: cx - 20 + Math.random() * 40, y: top - 4, life: 50 });
-    steam = steam.filter(s => { s.y -= .35; s.x += Math.sin((s.life + t) / 6) * .3; s.life--; if (s.life % 2) px(s.x, s.y, s.life > 25 ? G[2] : G[1]); return s.life > 0; });
+    bubbles = bubbles.filter(b => { b.y -= .5; if (b.y < oy - 1) { if (heat > .5 && Math.random() < .15) sfx.bubble(); return false; } px(b.x, b.y, b.c); return true; });
+    steam = steam.filter(s => { s.y -= .25; s.x += Math.sin((s.life + t) / 4) * .3; s.life--; if (s.life % 2) px(s.x, s.y, s.life > 12 ? G[2] : G[1]); return s.life > 0 && s.y > 0; });
     requestAnimationFrame(frame);
   }
   frame();
   return { heat: v => heat = v };
 }
-const pots = [cauldron($('#cauldron')), cauldron($('#cauldron2'))];
+const pots = [cauldron($('#cauldron')), cauldron($('#cauldron2'))];   // both start cold
 const heat = v => pots.forEach(p => p.heat(v));
 
 // ---------------- tabs and chip groups
@@ -62,7 +43,6 @@ document.querySelectorAll('[data-group]').forEach(g => g.addEventListener('click
   g.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); opt[g.dataset.group] = b.dataset.v;
 }));
 const model = $('#model');
-for (const [label, id] of PRESETS) $('#presets').append(h('button', { class: 'chip', onclick: () => { model.value = id; $('#suggest').classList.remove('on'); } }, label));
 model.value = store.get('model', 'Qwen/Qwen3-0.6B');
 
 // HuggingFace model search as you type (debounced); arrows + enter pick a suggestion
@@ -92,7 +72,7 @@ function countUp(el, to, dec = 0) {
   const step = t => { const k = Math.min(1, (t - t0) / d); el.textContent = (to * (1 - Math.pow(1 - k, 3))).toLocaleString(undefined, { maximumFractionDigits: dec, minimumFractionDigits: dec }); if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 }
-const short = hw => hw.startsWith('ZCU102') ? 'ZCU102 FPGA' : hw.includes('aggressive') ? 'Snape chip (aggr.)' : 'Snape chip';
+const short = hw => !hw.startsWith('Snape chip') ? hw.split(' (')[0] : hw.includes('aggressive') ? 'Snape chip (aggr.)' : 'Snape chip';
 function blocks(tok, n = 40) {
   const lit = Math.max(1, Math.round(Math.log10(Math.max(1, tok)) / 5 * n)), b = h('div', { class: 'blocks' });
   for (let i = 0; i < n; i++) b.append(h('i'));
@@ -115,17 +95,18 @@ function showPlan(p) {
     countUp(val, first.tok_s, first.tok_s < 100 ? 1 : 0);
   }
   $('#tocompare').disabled = $('#tocompile').disabled = false;
+  $('#browser').hidden = true; $('#hero-sub').append(' ', h('button', { class: 'chip', onclick: () => { $('#browser').hidden = false; } }, 'browse models'));
   burst($('#cauldron'), 50); sfx.ok();
 }
 $('#plan').addEventListener('click', async () => {
-  const m = model.value.trim(); if (!m) return toast('type a model id first', true);
+  const m = normModel(model.value); model.value = m; if (!m) return toast('type a model id, paste a link or pick a folder', true);
   store.set('model', m); $('#suggest').classList.remove('on');
   $('#plan').disabled = true; heat(.7); status(`planning ${m} ...`); $('#hero-title').textContent = 'Brewing...';
   try {
-    plan = await invoke('pm', { args: ['plan', m, '--fmt', opt.fmt, '--ctx', opt.ctx, ...(opt.kv === 'kv8' ? ['--kv8'] : [])] });
+    plan = await invoke('pm', { args: ['plan', m, '--fmt', opt.fmt, '--ctx', opt.ctx, '--fpga', opt.fpga, ...(opt.kv === 'kv8' ? ['--kv8'] : [])] });
     showPlan(plan); status(`planned ${m}`);
   } catch (e) { $('#hero').classList.add('glitch'); setTimeout(() => $('#hero').classList.remove('glitch'), 300); $('#hero-title').textContent = 'The potion fizzled'; toast(String(e), true); status('error'); }
-  finally { $('#plan').disabled = false; heat(compiling ? 1 : .15); }
+  finally { $('#plan').disabled = false; heat(compiling ? 1 : 0); }
 });
 
 // ---------------- compare
@@ -140,7 +121,7 @@ function drawCompare() {
   for (const p of compares) {
     const bars = h('div', { class: 'bars' });
     for (const r of p.perf.filter(r => r.pos === 0)) {
-      const fill = h('div', { class: 'fill ' + (r.hw.startsWith('ZCU') ? '' : r.hw.includes('aggr') ? 'sky' : 'pink') }); setTimeout(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`, 50);
+      const fill = h('div', { class: 'fill ' + (!r.hw.startsWith('Snape chip') ? '' : r.hw.includes('aggr') ? 'sky' : 'pink') }); setTimeout(() => fill.style.width = `${Math.max(2, Math.log10(Math.max(1, r.tok_s)) / 5 * 100)}%`, 50);
       bars.append(h('div', { class: 'cmp-bar' }, h('span', { class: 'dim' }, short(r.hw)), h('div', {}, fill), h('span', { class: 'hot' }, `${r.tok_s.toLocaleString()} t/s`)));
     }
     box.append(h('div', { class: 'cmp-row' }, h('div', {}, h('div', { class: 'hot' }, p.model.split('/').pop()),
@@ -169,7 +150,7 @@ $('#c-go').addEventListener('click', async () => {
     $('#c-spin').hidden = false; $('#c-spin').onclick = () => invoke('open_spinner', { image: `${paths.images}/${r.file}` }).catch(e => toast(String(e), true));
     status('ready');
   } catch (e) { log('! ' + e); $('#c-title').textContent = 'The potion exploded'; toast(String(e), true); status('error'); }
-  finally { compiling = false; $('#c-go').disabled = false; $('#c-bar').classList.remove('busy'); heat(.15); }
+  finally { compiling = false; $('#c-go').disabled = false; $('#c-bar').classList.remove('busy'); heat(0); }
 });
 
 // ---------------- shelf
@@ -191,11 +172,49 @@ async function shelf() {
 $('#shelf-refresh').addEventListener('click', shelf);
 $('#shelf-open').addEventListener('click', () => invoke('open_path', { path: paths.images }).catch(e => toast(String(e), true)));
 
+// ---------------- any model: HuggingFace browser, pasted links, local folders
+const SUPPORTED = ['llama', 'qwen3', 'qwen3_moe', 'gemma3', 'gemma3_text', 'granite', 'granitemoe', 'granitemoehybrid'];
+function normModel(v) {
+  v = v.trim(); const m = v.match(/huggingface\.co\/([^/\s]+\/[^/\s?#]+)/); return m ? m[1] : v;
+}
+let bq = 0;
+async function browse() {
+  const sort = opt.sort || 'downloads', q = $('#q').value.trim(), my = ++bq, box = $('#cards');
+  box.replaceChildren(h('div', { class: 'faint cursor' }, 'asking huggingface'));
+  try {
+    const r = await (await fetch(`https://huggingface.co/api/models?pipeline_tag=text-generation&library=safetensors&limit=40&sort=${sort === 'trending' ? 'trendingScore' : sort}&direction=-1${q ? '&search=' + encodeURIComponent(q) : ''}`)).json();
+    if (my !== bq) return;
+    const usable = r.filter(m => !/gguf|awq|gptq|exl2|mlx/i.test(m.id));   // safetensors checkpoints only
+    box.replaceChildren(...usable.map((m, i) => {
+      const fam = (m.tags || []).find(t => SUPPORTED.includes(t));
+      return h('button', { class: 'mcard', style: `animation-delay:${i * 25}ms`, title: fam ? 'supported family' : 'family unknown until planned', onclick: () => { model.value = m.id; $('#plan').click(); } },
+        h('div', { class: 'id' }, m.id), h('div', { class: 'meta' }, h('span', { class: 'fam' + (fam ? '' : ' no') }, fam || '?'),
+          `${(m.downloads || 0).toLocaleString()} dl  \u2665 ${(m.likes || 0).toLocaleString()}`));
+    }));
+    if (!usable.length) box.replaceChildren(h('div', { class: 'faint' }, 'nothing found: type any id in the model box, it can still be planned'));
+  } catch { box.replaceChildren(h('div', { class: 'faint' }, 'offline: type an id or open a local folder')); }
+}
+document.querySelector('[data-group=sort]').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) { opt.sort = b.dataset.v; browse(); } });
+let qt = 0; $('#q').addEventListener('input', () => { clearTimeout(qt); qt = setTimeout(browse, 300); });
+$('#folder').addEventListener('click', async () => { try { const p = await invoke('pick_folder'); if (p) { model.value = p; toast('local checkpoint: ' + p.split(/[\\/]/).pop()); } } catch (e) { toast(String(e), true); } });
+async function fpgas() {
+  let list = []; try { list = await invoke('pm', { args: ['fpgas'] }); } catch { list = [{ key: 'zynqmp', name: 'Zynq UltraScale+ (AMD Vivado)', open: false }]; }
+  for (const f of list) {
+    const b = h('button', { class: 'chip' + (f.key === opt.fpga ? ' on' : ''), 'data-v': f.key, title: f.name }, f.name.split(' (')[0]);
+    (f.open ? $('#fpga-open') : $('#fpga-vendor')).append(b);
+  }
+  document.querySelectorAll('[data-group=fpga]').forEach(g => g.addEventListener('click', e => {
+    const b = e.target.closest('.chip'); if (!b) return;
+    document.querySelectorAll('[data-group=fpga] .chip').forEach(x => x.classList.toggle('on', x === b)); opt.fpga = b.dataset.v; store.set('fpga', opt.fpga);
+  }));
+}
+
 // ---------------- start
 (async () => {
   await CRT.init({ title: 'POTIONMASTER', logo: 'potionmaster', theme: 'amber', bootLines: [
     'SNAPE ALCHEMY BIOS v1.0   (c) the SNAPE project', '', 'CPU ........ host OK', 'MEMORY ..... 640K should be enough  OK',
     'PYTHON ..... private env, not your global one  OK', 'CAULDRON ... lit', 'LOADING SPELLBOOK: llama qwen3 gemma3 granite-moe granite-4-h', ''] });
   try { paths = await invoke('paths'); $('#shelf-dir').textContent = paths.images; } catch (e) { $('#shelf-dir').textContent = String(e); }
+  fpgas(); browse();
   model.focus();
 })();

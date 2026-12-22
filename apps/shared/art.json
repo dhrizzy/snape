@@ -4,30 +4,23 @@
   "palette": {
    "K": "#141320",
    "H": "#5d7299",
-   "h": "#45577a",
    "B": "#1c1a28",
    "S": "#f3dcae",
-   "W": "#ffffff",
-   "p": "#f2a7a0"
+   "E": "#1c1a28",
+   "M": "#f3dcae"
   },
   "rows": [
-   ".....KKKKKKKK.....",
-   "...KKHHHHHHHHKK...",
-   "..KHHHHHHHHHHHHK..",
-   ".KHHHHHBBBBHHHHHK.",
-   ".KHHHHBBBBBBHHHHK.",
-   "KHHHHBBBSSBBBHHHHK",
-   "KHHHBBBSSSSBBBHHHK",
-   "KHHHBBSSSSSSBBHHHK",
-   "KHHHBSSSSSSSSBHHHK",
-   "KHHHBSBSSSSBSBHHHK",
-   "KHHHBSBSSSSBSBHHHK",
-   "KhHHBpSSSSSSpBHHhK",
-   "KhHHBBSSSSSSBBHHhK",
-   ".KhHBBBSSSSBBBHhK.",
-   ".KhhHBBBWWBBBHhhK.",
-   "..KhhhhhhhhhhhhK..",
-   "...KKKKKKKKKKKK..."
+   "...KKKKKK...",
+   "..KHHHHHHK..",
+   ".KHHBBBBHHK.",
+   "KHHBBSSBBHHK",
+   "KHBBSSSSBBHK",
+   "KHBSESSESBHK",
+   "KHBSSSSSSBHK",
+   "KHBBSMMSBBHK",
+   ".KHBBBBBBHK.",
+   "..KKHHHHKK..",
+   "....KKKK...."
   ]
  },
  "potionmaster": {
@@ -84,6 +77,36 @@
    "..KKKKcCcKKKKK..",
    "......KcK.......",
    ".......KK......."
+  ]
+ },
+ "cauldron": {
+  "palette": {
+   "K": "#0d0a07",
+   "R": "#7a6a58",
+   "r": "#4e4236",
+   "L": "#ff8a2a",
+   "l": "#ffd08a",
+   "P": "#2b2521",
+   "p": "#4f453c",
+   "H": "#7a6a58"
+  },
+  "rows": [
+   "...KKKKKKKKKKKKKKKKKK...",
+   "..KRRRRRRRRRRRRRRRRRRK..",
+   "..KrLLLLlLLLLLLLlLLLrK..",
+   ".KKKrrrrrrrrrrrrrrrrKKK.",
+   "KHHKPPPPPPPPPPPPPPPPKHHK",
+   "KHKPpPPPPPPPPPPPPPPPPKHK",
+   ".KKPpPPPPPPPPPPPPPPPPKK.",
+   "..KPpPPPPPPPPPPPPPPPPK..",
+   "..KPPpPPPPPPPPPPPPPPPK..",
+   "...KPPPPPPPPPPPPPPPPK...",
+   "...KPPPPPPPPPPPPPPPPK...",
+   "....KPPPPPPPPPPPPPPK....",
+   ".....KKPPPPPPPPPPKK.....",
+   "......KKKKKKKKKKKK......",
+   ".....KK..........KK.....",
+   "....KK............KK...."
   ]
  }
 }
