@@ -86,3 +86,7 @@ Each app ships its own Python (python-build-standalone + numpy/tokenizers) and r
 user's own Python is never used or changed. Models are read straight from HuggingFace (`compiler/hfio.py`, no torch).
 Installers come from `.github/workflows/apps.yml`; to build locally: `python apps/build.py`, then
 `npx @tauri-apps/cli@2 build` inside `apps/<app>`. Images live in the per-user `SNAPE/images` data folder.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Fonts in `apps/shared/fonts` are under the SIL Open Font License.

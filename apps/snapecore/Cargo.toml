@@ -2,6 +2,7 @@
 name = "snapecore"
 version = "1.0.0"
 edition = "2021"
+license = "MIT"
 description = "Shared runtime for the SNAPE desktop apps: the bundled private Python and data folders"
 
 [dependencies]
